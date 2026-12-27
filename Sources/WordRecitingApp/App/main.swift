@@ -60,21 +60,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentView = visualEffectView
         window.center()
         window.makeKeyAndOrderFront(nil)
+        window.isReleasedWhenClosed = false
         self.window = window
+        installQuickLookupMenu()
+        if let warning = QuickLookupController.shared.start(world: world) {
+            // An invalid default/chord must not appear to be working. The menu and
+            // General Settings still provide an explicit fallback.
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "快速查词快捷键未生效"
+            alert.informativeText = warning + "\n可在设置 → 通用更改快捷键，或使用应用菜单中的快速查词。"
+            alert.addButton(withTitle: "知道了")
+            alert.beginSheetModal(for: window)
+        }
     }
 
-    /// 关闭最后一个窗口即退出应用。
-    /// @ai: 本项目是单一内容窗口的应用（非文档型）。不实现此回调时，关窗后进程仍在后台运行，
-    ///      而窗口实例一次性创建、没有 reopen 处理 → 用户既看不到窗口也无法再用 ⌘W 关掉它，
-    ///      只能去活动监视器杀进程。
+    @MainActor
+    @objc private func openQuickLookup(_ sender: Any?) {
+        QuickLookupController.shared.show()
+    }
+
+    @MainActor
+    private func installQuickLookupMenu() {
+        guard let menu = NSApp.mainMenu?.items.first?.submenu else { return }
+        let item = NSMenuItem(title: "快速查词…", action: #selector(openQuickLookup(_:)),
+                              keyEquivalent: "")
+        item.target = self
+        menu.insertItem(item, at: min(1, menu.items.count))
+    }
+
+    /// 已实际注册快速查词快捷键时，关闭最后一个窗口不退出，以保留全局入口。
+    /// 未启用或注册失败时保持原有「关窗即退出」行为。⌘Q 始终可完全退出。
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        !QuickLookupController.shared.isListening
     }
 
-    /// 点击 Dock 图标且无可见窗口时重新开窗（配合上面的「关窗即退出」，此路径用于
-    /// 窗口被最小化/隐藏等仍存活的情形，保证用户点 Dock 能找回窗口）。
+    /// Dock 重开主窗口，不要求用户杀掉驻留进程；浮动面板不算主窗口。
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag, let window {
+        if let window, !window.isVisible || !flag {
             window.makeKeyAndOrderFront(nil)
         }
         return true
@@ -87,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ///      llama.cpp 已知问题，非本应用可修，彻底解决需等 llama.cpp 适配 macOS 27。
     @MainActor
     func applicationWillTerminate(_ notification: Notification) {
+        QuickLookupController.shared.stop()
         LlamaServerProcess.shared.stopIdleWatcher()
         LlamaServerProcess.shared.stop()
         LlamaModelCache.shared.releaseAll()
