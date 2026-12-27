@@ -2,6 +2,8 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
+import provider_smoke
 from pathlib import Path
 from evaluate import (ROOT, evaluate_case, load_corpus, load_run, review_template,
                       summarize, target_ranges, validate_review, write_json)
@@ -33,18 +35,20 @@ class EvaluateTests(unittest.TestCase):
         bank = self.group["targets"][1]["id"]
         row = {"body": "On the bank stood a tree.", "spans": [
             {"start": 7, "end": 11, "isTarget": True, "targetID": bank,
-             "rangeValid": True, "actualSurface": "bank", "declaredSurface": "bank"},
+             "rangeValid": True, "boundaryValid": True, "actualSurface": "bank", "declaredSurface": "bank"},
             {"start": 7, "end": 11, "isTarget": True, "targetID": bank,
-             "rangeValid": True, "actualSurface": "bank", "declaredSurface": "bank"},
+             "rangeValid": True, "boundaryValid": True, "actualSurface": "bank", "declaredSurface": "bank"},
             {"start": 12, "end": 17, "isTarget": True, "targetID": bank,
-             "rangeValid": True, "actualSurface": "stood", "declaredSurface": "bank"},
+             "rangeValid": True, "boundaryValid": True, "actualSurface": "stood", "declaredSurface": "bank"},
             {"start": 99, "end": 101, "isTarget": True, "targetID": bank,
-             "rangeValid": False, "declaredSurface": "bank"},
+             "rangeValid": False, "boundaryValid": False, "declaredSurface": "bank"},
+            {"start": 30, "end": 34, "isTarget": True, "targetID": bank,
+             "rangeValid": True, "boundaryValid": False, "actualSurface": "bank", "declaredSurface": "bank"},
         ]}
         result = evaluate_case(row, self.group, self.mode, "wic-native-pipeline",
                                frequencies={"on": 1, "the": 1, "stood": 4, "a": 1, "tree": 2})
         self.assertEqual(result["mapped_hits"], [bank])
-        self.assertEqual(result["invalid_mapped_spans"], 2)
+        self.assertEqual(result["invalid_mapped_spans"], 3)
         self.assertEqual(result["difficulty_proxies"]["non_target_word_count"], 5)
         self.assertEqual(result["difficulty_proxies"]["non_target_high_frequency_count"], 4)
 
@@ -91,6 +95,16 @@ class EvaluateTests(unittest.TestCase):
         review["target_senses"].pop()
         with self.assertRaises(ValueError):
             validate_review(review, self.group, self.mode)
+
+    def test_existing_unrelated_model_blocks_smoke(self):
+        with patch.object(provider_smoke, "local_get", return_value={"models": [{"name": "other:latest"}]}):
+            with self.assertRaises(RuntimeError):
+                provider_smoke.require_idle("own:latest")
+
+    def test_own_previous_model_can_finish_async_unload(self):
+        with patch.object(provider_smoke, "local_get", side_effect=[
+            {"models": [{"name": "own:latest"}]}, {"models": []}]), patch.object(provider_smoke.time, "sleep"):
+            provider_smoke.require_idle("own:latest")
 
     def test_reports_refuse_overwrite(self):
         with tempfile.TemporaryDirectory() as directory:
