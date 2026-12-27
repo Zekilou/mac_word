@@ -35,6 +35,9 @@ final class AppSettings {
     /// 机密存储（API Key 走这里，不落 UserDefaults 明文）。
     private let secrets: any SecretStore
 
+    /// Non-secret diagnostic. Never include key content or provider response bodies.
+    private(set) var credentialStorageWarning: String?
+
     init(defaults: UserDefaults = .standard,
          secrets: (any SecretStore)? = nil) {
         self.defaults = defaults
@@ -52,6 +55,7 @@ final class AppSettings {
         }
         migrateLegacyPaths()
         migrateAPIKeyToKeychain()
+        _ = migrateAPIConfigKeys()
     }
 
     /// 把历史版本明文存在 UserDefaults 里的 API Key 迁到 Keychain 并清除明文（幂等）。
@@ -60,7 +64,11 @@ final class AppSettings {
     private func migrateAPIKeyToKeychain() {
         guard let legacy = defaults.string(forKey: Key.llmAPIKey), !legacy.isEmpty else { return }
         if secrets.secret(for: Key.llmAPIKey) == nil {
-            secrets.setSecret(legacy, for: Key.llmAPIKey)
+            guard secrets.setSecret(legacy, for: Key.llmAPIKey),
+                  secrets.secret(for: Key.llmAPIKey) == legacy else {
+                credentialStorageWarning = "钥匙串不可用。旧凭据尚未迁移；请恢复钥匙串访问后重新启动。"
+                return
+            }
         }
         defaults.removeObject(forKey: Key.llmAPIKey)
     }
@@ -168,8 +176,12 @@ final class AppSettings {
                 ?? ""
         }
         set {
-            secrets.setSecret(newValue.isEmpty ? nil : newValue, for: Key.llmAPIKey)
-            defaults.removeObject(forKey: Key.llmAPIKey)   // 确保盘上无明文残留
+            guard secrets.setSecret(newValue.isEmpty ? nil : newValue, for: Key.llmAPIKey),
+                  (secrets.secret(for: Key.llmAPIKey) ?? "") == newValue else {
+                credentialStorageWarning = "钥匙串写入失败，未保存新凭据。"
+                return
+            }
+            defaults.removeObject(forKey: Key.llmAPIKey)
             bump()
         }
     }
@@ -434,25 +446,101 @@ final class AppSettings {
 
     // MARK: - API 配置（多条，可增删改；当前选中的为生效配置）
 
-    /// 全部 API 配置（持久化 JSON）。空时按默认提供商生成一条。
+    // Separate namespace prevents collisions with the historical active-key entry.
+    private func apiConfigSecretKey(_ id: String) -> String {
+        "settings.apiConfigKey." + id
+    }
+
+    /// Decode legacy metadata and migrate secrets before removing the old plaintext JSON.
+    /// A failed Keychain write leaves the original data intact for retry, never creates new plaintext.
+    @discardableResult
+    private func migrateAPIConfigKeys() -> Bool {
+        guard let data = defaults.data(forKey: Key.apiConfigs) else { return true }
+        guard let list = try? JSONDecoder().decode([StoredAPIConfig].self, from: data),
+              Set(list.map(\.id)).count == list.count else {
+            credentialStorageWarning = "无法读取旧 API 配置，已保留原始数据。"
+            return false
+        }
+        guard list.contains(where: { $0.apiKey != nil }) else { return true }
+        for item in list {
+            guard let legacy = item.apiKey, !legacy.isEmpty else { continue }
+            let key = apiConfigSecretKey(item.id)
+            // If a previous partially completed migration already copied this key, do not overwrite it.
+            if secrets.secret(for: key) == nil {
+                guard secrets.setSecret(legacy, for: key),
+                      secrets.secret(for: key) == legacy else {
+                    credentialStorageWarning = "钥匙串不可用。旧 API 配置尚未迁移；请恢复钥匙串访问后重新启动。"
+                    return false
+                }
+            }
+        }
+        let scrubbed = list.map { item -> StoredAPIConfig in
+            var copy = item
+            copy.apiKey = nil
+            return copy
+        }
+        guard let encoded = try? JSONEncoder().encode(scrubbed) else { return false }
+        defaults.set(encoded, forKey: Key.apiConfigs)
+        return true
+    }
+
+    /// JSON stores metadata only. The APIConfig returned to callers stays source-compatible.
     var apiConfigs: [APIConfig] {
         get {
             track()
             guard let data = defaults.data(forKey: Key.apiConfigs),
-                  let list = try? JSONDecoder().decode([APIConfig].self, from: data),
+                  let list = try? JSONDecoder().decode([StoredAPIConfig].self, from: data),
                   !list.isEmpty else {
                 return [APIConfig(
                     id: "default", name: "默认",
                     provider: remoteProvider, model: llmModel,
                     baseURL: llmBaseURL, apiKey: llmAPIKey)]
             }
-            return list
+            // apiKey can only be present after a failed legacy migration; retain usability without writing it back.
+            return list.map { item in
+                APIConfig(id: item.id, name: item.name, provider: item.provider,
+                          model: item.model, baseURL: item.baseURL,
+                          apiKey: secrets.secret(for: apiConfigSecretKey(item.id)) ?? item.apiKey ?? "",
+                          isThinking: item.isThinking)
+            }
         }
-        set {
-            let data = (try? JSONEncoder().encode(newValue)) ?? Data()
-            defaults.set(data, forKey: Key.apiConfigs)
-            bump()
+        set { _ = persistAPIConfigs(newValue) }
+    }
+
+    @discardableResult
+    private func persistAPIConfigs(_ configs: [APIConfig]) -> Bool {
+        guard !configs.isEmpty, Set(configs.map(\.id)).count == configs.count,
+              migrateAPIConfigKeys(),
+              let encoded = try? JSONEncoder().encode(configs.map(StoredAPIConfig.init)) else {
+            return false
         }
+
+        let previous = (defaults.data(forKey: Key.apiConfigs)
+            .flatMap { try? JSONDecoder().decode([StoredAPIConfig].self, from: $0) }) ?? []
+        let newIDs = Set(configs.map(\.id))
+        // Stage key mutations before publishing new metadata. Roll back successful mutations on failure.
+        // Keychain and defaults cannot share a real transaction; rollback is deliberately best effort.
+        var changed: [(key: String, old: String?)] = []
+        let writes: [(key: String, value: String?)] = configs.map {
+            (apiConfigSecretKey($0.id), $0.apiKey.isEmpty ? nil : $0.apiKey)
+        } + previous.filter { !newIDs.contains($0.id) }.map { (apiConfigSecretKey($0.id), nil) }
+        for (key, value) in writes {
+            let old = secrets.secret(for: key)
+            // Even nil → nil asks Keychain to delete: a failed read must not imply the key is absent.
+            if old != nil && old == value { continue }
+            let written = secrets.setSecret(value, for: key)
+            if written { changed.append((key, old)) }
+            guard written, secrets.secret(for: key) == value else {
+                for change in changed.reversed() {
+                    _ = secrets.setSecret(change.old, for: change.key)
+                }
+                credentialStorageWarning = "钥匙串写入或删除失败，未保存新 API 配置。"
+                return false
+            }
+        }
+        defaults.set(encoded, forKey: Key.apiConfigs)
+        bump()
+        return true
     }
 
     /// 当前生效的 API 配置 id（无则取第一条）。
@@ -485,7 +573,7 @@ final class AppSettings {
         } else {
             list.append(config)
         }
-        apiConfigs = list
+        guard persistAPIConfigs(list) else { return }
         activateAPIConfig(id: config.id)
     }
 
@@ -493,7 +581,7 @@ final class AppSettings {
     func removeAPIConfig(id: String) {
         var list = apiConfigs
         list.removeAll { $0.id == id }
-        apiConfigs = list
+        guard persistAPIConfigs(list) else { return }
         if activeAPIConfigID == id {
             activeAPIConfigID = list.first?.id
             syncActiveToFields()
@@ -532,6 +620,18 @@ final class AppSettings {
 
     /// 清除全部设置（测试用）。
     func reset() {
+        // Read metadata IDs before deleting defaults; otherwise per-config Keychain entries are orphaned.
+        let ids = apiConfigs.map(\.id)
+        for id in ids {
+            guard secrets.setSecret(nil, for: apiConfigSecretKey(id)) else {
+                credentialStorageWarning = "无法清除钥匙串凭据，未重置设置。"
+                return
+            }
+        }
+        guard secrets.setSecret(nil, for: Key.llmAPIKey) else {
+            credentialStorageWarning = "无法清除钥匙串凭据，未重置设置。"
+            return
+        }
         for key in [Key.generatorTier, Key.remoteProvider, Key.llmModel,
                     Key.llmBaseURL, Key.llmAPIKey, Key.localModelPath,
                     Key.schedulerID, Key.embeddingVerification,
@@ -547,16 +647,39 @@ final class AppSettings {
         }
         // @ai: Key 在 Keychain 里，`removeObject(forKey:)` 清不掉——必须显式删除，
         //      否则「恢复默认设置」后 API Key 仍然存在。
-        secrets.setSecret(nil, for: Key.llmAPIKey)
+        credentialStorageWarning = nil
         bump()
     }
 }
 
 // MARK: - API 配置类型
 
+/// Persistence representation only. apiKey is decoded solely from historical JSON;
+/// new writes always construct this value with apiKey == nil, omitted by Codable.
+private struct StoredAPIConfig: Codable {
+    var id: String
+    var name: String
+    var provider: RemoteProvider
+    var model: String
+    var baseURL: String
+    var isThinking: Bool?
+    var apiKey: String?
+
+    init(_ config: APIConfig) {
+        id = config.id
+        name = config.name
+        provider = config.provider
+        model = config.model
+        baseURL = config.baseURL
+        isThinking = config.isThinking
+        apiKey = nil
+    }
+}
+
+
 /// 一条远端 API 配置（服务名 + 提供商 + 模型 + 地址 + Key）。
 /// @ai: 支持多条增删改；设置页下方独立管理区维护，上方默认配置区用菜单选择。
-struct APIConfig: Identifiable, Codable, Equatable, Sendable {
+struct APIConfig: Identifiable, Equatable, Sendable {
     var id: String
     /// 显示名（如 "本地 Ollama" / "OpenAI 云端"）。
     var name: String
