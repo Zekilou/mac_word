@@ -90,6 +90,11 @@ final class WordCoreTests: XCTestCase {
 
     // MARK: - 1. 四种 DTO 同口径
 
+    func testPlainTextPreservesPhrases() {
+        XCTAssertEqual(WordCore(lemmaId: "phrase", text: "take up (v.)").plainText, "take up")
+        XCTAssertEqual(WordCore(lemmaId: "phrase2", text: "take a").plainText, "take a")
+    }
+
     func testAllDTOsAgreeOnTheSameWord() throws {
         try makeDeck()
         try makeWord(lemmaId: "L1", cardId: "C1", text: "abandon[ə'bændən]",
