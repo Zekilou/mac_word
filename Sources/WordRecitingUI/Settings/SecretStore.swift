@@ -9,7 +9,8 @@ protocol SecretStore: Sendable {
     /// 读取机密；不存在返回 nil。
     func secret(for key: String) -> String?
     /// 写入机密；value 为 nil 表示删除。
-    func setSecret(_ value: String?, for key: String)
+    @discardableResult
+    func setSecret(_ value: String?, for key: String) -> Bool
 }
 
 /// 进程内机密存储（测试用；不落盘）。
@@ -24,13 +25,15 @@ final class InMemorySecretStore: SecretStore, @unchecked Sendable {
         return storage[key]
     }
 
-    func setSecret(_ value: String?, for key: String) {
+    @discardableResult
+    func setSecret(_ value: String?, for key: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
         if let value, !value.isEmpty {
             storage[key] = value
         } else {
             storage.removeValue(forKey: key)
         }
+        return true
     }
 
     /// 按标识复用同一实例：同一个 UserDefaults suite 对应的多个 AppSettings 必须共享
@@ -56,11 +59,8 @@ final class InMemorySecretStore: SecretStore, @unchecked Sendable {
 
 /// Keychain 机密存储（生产用）。
 /// @ai: 用 kSecClassGenericPassword，service = bundle id（未打包时退回品牌名）。
-///      **失败时静默降级**（读写返回 nil / 忽略写入）而不抛错或崩溃——
-///      未签名/受限环境下 Keychain 可能不可用，此时应用仍能运行，
-///      只是会退回到 UserDefaults 兼容路径（见 AppSettings.llmAPIKey）。
-///      可访问性用 kSecAttrAccessibleAfterFirstUnlock：应用自身随时可读，
-///      且不随 Time Machine/iCloud 钥匙串在设备间同步（纯本地应用，不外泄）。
+///      写入/删除明确返回系统操作是否成功。不能因 Keychain 失败而写入明文 defaults。
+///      可访问性沿用 kSecAttrAccessibleAfterFirstUnlock；未启用 synchronizable。
 final class KeychainSecretStore: SecretStore, @unchecked Sendable {
     static let shared = KeychainSecretStore()
 
@@ -90,10 +90,11 @@ final class KeychainSecretStore: SecretStore, @unchecked Sendable {
         return text
     }
 
-    func setSecret(_ value: String?, for key: String) {
+    @discardableResult
+    func setSecret(_ value: String?, for key: String) -> Bool {
         guard let value, !value.isEmpty else {
-            SecItemDelete(query(for: key) as CFDictionary)
-            return
+            let status = SecItemDelete(query(for: key) as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
         }
         let data = Data(value.utf8)
         let attributes: [String: Any] = [
@@ -106,7 +107,8 @@ final class KeychainSecretStore: SecretStore, @unchecked Sendable {
         if updateStatus == errSecItemNotFound {
             var add = query(for: key)
             add.merge(attributes) { _, new in new }
-            SecItemAdd(add as CFDictionary, nil)
+            return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
         }
+        return updateStatus == errSecSuccess
     }
 }
