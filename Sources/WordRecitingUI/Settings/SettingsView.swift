@@ -149,7 +149,7 @@ struct SettingsView: View {
         }
         .sheet(item: $editingConfig) { config in
             APIConfigEditor(config: config) { edited in
-                vm.settings.upsertAPIConfig(edited)
+                vm.settings.upsertAPIConfig(edited, clearCredential: config.credentialAvailable && !config.apiKey.isEmpty && edited.apiKey.isEmpty)
                 vm.probeActiveConfig()
             }
         }
@@ -588,12 +588,12 @@ struct APIConfigEditor: View {
                 DButton(
                     "保存",
                     rank: .primary,
-                    disabled: name.trimmingCharacters(in: .whitespaces).isEmpty || model.isEmpty
+                    disabled: !config.credentialAvailable || name.trimmingCharacters(in: .whitespaces).isEmpty || model.isEmpty
                 ) {
                     onSave(APIConfig(
                         id: config.id, name: name.trimmingCharacters(in: .whitespaces),
                         provider: provider, model: model, baseURL: baseURL, apiKey: apiKey,
-                        isThinking: config.isThinking))
+                        isThinking: config.isThinking, credentialAvailable: config.credentialAvailable))
                     dismiss()
                 }
             }

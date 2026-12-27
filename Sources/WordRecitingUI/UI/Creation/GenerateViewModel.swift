@@ -159,7 +159,7 @@ final class GenerateViewModel {
         settings.remoteProvider = remoteProvider
         settings.llmModel = llmModel
         settings.llmBaseURL = llmBaseURL
-        settings.llmAPIKey = llmAPIKey
+        settings.persistActiveCredential(llmAPIKey)
         settings.wordScoringID = wordScoringID
     }
 
@@ -515,17 +515,19 @@ final class GenerateViewModel {
                         sourceText: topic, topic: topic, mode: .generate,
                         requestedModel: GenerationModelConfiguration.capture(from: generator))
                     try world.run(ContentGenSystem(), context: saveContext)
+                    let readable = GenerationManifest.validatedForReading(article,
+                        manifest: try? world.graph.generationManifest(articleId: saveContext.articleID))
                     await MainActor.run { [weak self] in
                         guard let self else { return }
                         self.readingSelectionID = UUID()
                         self.selectedArticle = nil
-                        self.resultArticle = article
+                        self.resultArticle = readable
                         self.resultArticleID = saveContext.articleID
                         self.lastPlan = article.plan
                         self.lastStrategy = article.strategy
                         self.lastSkipped = article.skippedWords
                         self.coverage = Self.computeCoverage(
-                            article: article, targetIds: targetIds, graph: world.graph)
+                            article: readable, targetIds: targetIds, graph: world.graph)
                         self.applyProgress(.thought(GenThought(
                             id: "save", kind: .saving,
                             message: "保存完成", detail: nil, status: .done)))

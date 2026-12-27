@@ -57,6 +57,24 @@ final class GenerationManifestTests: XCTestCase {
         XCTAssertEqual(try world.graph.loadArticle(id: context.articleID)?.spans.count, 0)
     }
 
+    func testWrongLiteralWithRequestedIDCannotCountOrBecomeReadingEvidence() throws {
+        let (world, oak, _) = try setupWorld()
+        let span = SpanInfo(start: 0, end: 5, isTarget: true, lemmaId: oak,
+                            surfaceForm: "Birch", replacedFrom: nil)
+        let article = GeneratedArticle(body: "Birch stands here.", spans: [span],
+            generatorId: "rule-based", tier: .fast, plan: "fixture")
+        let context = ContentGenContext(article: article, targetLemmas: [oak],
+                                        sourceText: nil, topic: nil, mode: .generate)
+        try world.run(ContentGenSystem(), context: context)
+        let manifest = try XCTUnwrap(world.graph.generationManifest(articleId: context.articleID))
+        XCTAssertEqual(manifest.targets.first?.occurrences, 0)
+        XCTAssertEqual(manifest.invalidTargetSpanCount, 1)
+        XCTAssertEqual(try world.graph.loadArticle(id: context.articleID)?.spans.count, 0)
+        let readable = GenerationManifest.validatedForReading(article, manifest: manifest)
+        XCTAssertTrue(readable.spans.isEmpty)
+        XCTAssertEqual(readable.plan, "fixture")
+    }
+
     func testManifestWriteFailureRollsBackArticle() throws {
         let (world, oak, _) = try setupWorld()
         try world.database.dbWriter.write { db in
