@@ -313,4 +313,6 @@ public enum WordEventKind: String, Sendable, Codable, CaseIterable {
     case quizCorrect = "quiz_correct"
     /// 做题答错。
     case quizWrong = "quiz_wrong"
+    /// Exact answer to a delayed contextual cloze; cued, not unprompted recall.
+    case contextRecallCorrect = "context_recall_correct"
 }

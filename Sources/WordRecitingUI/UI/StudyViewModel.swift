@@ -257,7 +257,7 @@ final class StudyViewModel {
     /// 事件计数 → 摘要文案（纯函数，可单测）。
     nonisolated static func summaryText(counts: [String: Int]) -> String? {
         let order: [WordEventKind] = [
-            .quizCorrect, .quizWrong, .markKnown, .markUnknown, .lookup, .seen
+            .contextRecallCorrect, .quizCorrect, .quizWrong, .markKnown, .markUnknown, .lookup, .seen
         ]
         let parts = order.compactMap { kind -> String? in
             guard let count = counts[kind.rawValue], count > 0 else { return nil }

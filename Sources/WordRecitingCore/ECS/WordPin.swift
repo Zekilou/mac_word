@@ -110,14 +110,15 @@ public extension GraphQueries {
     /// Ordered collection of actual pinned lemmas, including those with no card or prior evidence.
     /// Reading/generation callers may offer these as explicit targets; this query never marks them
     /// due and never creates or adjusts a review schedule.
-    func pinnedWords() throws -> [WordCore] {
+    func pinnedWords(limit: Int? = nil) throws -> [WordCore] {
         try database.dbWriter.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT \(Self.wordCoreColumnsByLemma)
                 \(Self.wordCoreFromByLemma)
                   AND n.id IN (SELECT entity_id FROM comp_word_pin)
                 ORDER BY (SELECT pinned_at FROM comp_word_pin WHERE entity_id = n.id) DESC, n.id
-                """).map(Self.makeWordCore)
+                LIMIT ?
+                """, arguments: [limit.map { max(0, $0) } ?? -1]).map(Self.makeWordCore)
         }
     }
 }
