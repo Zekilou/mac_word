@@ -146,6 +146,7 @@ enum SchemaMigrator {
                 )
                 """)
         }
+        registerGenerationManifest(&m)
         try m.migrate(writer)
     }
 
