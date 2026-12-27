@@ -48,10 +48,10 @@ final class GraphQueriesStudyBeliefTests: XCTestCase {
         XCTAssertNil(try world.graph.dueCards().first?.belief)
     }
 
-    func testDueCardsExcludesHighBeliefWords() throws {
+    func testDueCardsIncludesHighBeliefEnrolledWords() throws {
         try seedCard(lemmaId: "L1", cardId: "C1", text: "abandon", belief: 0.95)
 
-        XCTAssertTrue(try world.graph.dueCards().isEmpty)
+        XCTAssertEqual(try world.graph.dueCards().count, 1)
     }
 
     func testDueCardsKeepsLowBeliefWords() throws {
@@ -60,44 +60,39 @@ final class GraphQueriesStudyBeliefTests: XCTestCase {
         XCTAssertEqual(try world.graph.dueCards().count, 1)
     }
 
-    func testDueCardsStillExcludesExplicitlyKnownWords() throws {
+    func testDueCardsIncludesKnownEnrolledWords() throws {
         try seedCard(lemmaId: "L3", cardId: "C3", text: "zebra", belief: 0.30)
         try world.registry.upsertComponent(UserKnownComponent(
             entityId: "L3", mastery: 2.0, seenCount: 0,
             source: "init", updatedAt: Date()))
 
-        XCTAssertTrue(try world.graph.dueCards().isEmpty)
+        XCTAssertEqual(try world.graph.dueCards().count, 1)
     }
 
     // MARK: - 到期口径一致性（studyStats.dueCount 必须与 dueCards 同口径）
 
-    func testDueCutoffsAreSharedConstants() {
-        XCTAssertEqual(GraphQueries.dueBeliefCutoff, 0.90, accuracy: 0.0001)
-        XCTAssertEqual(GraphQueries.dueMasteryCutoff, 1.999, accuracy: 0.0001)
-    }
-
-    func testStudyStatsDueCountExcludesHighBeliefWords() throws {
+    func testStudyStatsDueCountIncludesHighBeliefWords() throws {
         try seedCard(lemmaId: "L1", cardId: "C1", text: "abandon", belief: 0.95)
         try seedCard(lemmaId: "L2", cardId: "C2", text: "ability", belief: 0.40)
 
-        XCTAssertEqual(try world.graph.dueCards().count, 1)
-        XCTAssertEqual(try world.graph.studyStats().dueCount, 1)
+        XCTAssertEqual(try world.graph.dueCards().count, 2)
+        XCTAssertEqual(try world.graph.studyStats().dueCount, 2)
     }
 
-    func testStudyStatsDueCountExcludesExplicitlyKnownWords() throws {
+    func testStudyStatsDueCountIncludesExplicitlyKnownWords() throws {
         try seedCard(lemmaId: "L3", cardId: "C3", text: "zebra", belief: 0.30)
         try world.registry.upsertComponent(UserKnownComponent(
             entityId: "L3", mastery: 2.0, seenCount: 0,
             source: "init", updatedAt: Date()))
 
-        XCTAssertEqual(try world.graph.studyStats().dueCount, 0)
+        XCTAssertEqual(try world.graph.studyStats().dueCount, 1)
     }
 
-    func testQueueDueDatesFollowsSameCutoff() throws {
+    func testQueueDueDatesIncludesHighBeliefCards() throws {
         try seedCard(lemmaId: "L1", cardId: "C1", text: "abandon", belief: 0.95)
         try seedCard(lemmaId: "L2", cardId: "C2", text: "ability", belief: 0.40)
 
-        XCTAssertEqual(try world.graph.queueDueDates().count, 1)
+        XCTAssertEqual(try world.graph.queueDueDates().count, 2)
     }
 
     /// 回归：**没有 instantiates 边**的卡片（CSV `front,back` 导入）必须三处口径一致。
@@ -138,5 +133,78 @@ final class GraphQueriesStudyBeliefTests: XCTestCase {
             XCTAssertEqual(try world.graph.dueCards(limit: 100).map(\.cardId), first,
                            "同一数据下队列顺序必须稳定")
         }
+    }
+    // MARK: - Actual schedule, suspension and bounded queue progress
+
+    private func setSchedule(_ id: String, due: Date?, queue: String,
+                             reps: Int, lastReviewedAt: Date? = nil) throws {
+        try world.registry.upsertComponent(ScheduleStateComponent(
+            entityId: id, stability: nil, difficulty: nil, dueAt: due,
+            intervalDays: reps == 0 ? nil : 7, reps: reps, lapses: 0,
+            lastRating: nil, lastReviewedAt: lastReviewedAt, schedulerId: "sm-2",
+            queue: queue, customDataJson: nil))
+    }
+
+    func testHighBeliefAndKnownReturnOnScheduledDateNotBefore() throws {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        let due = now.addingTimeInterval(7 * 86400)
+        try seedCard(lemmaId: "L", cardId: "C", text: "trade-off", belief: 0.98)
+        try world.registry.upsertComponent(UserKnownComponent(
+            entityId: "L", mastery: 2.0, seenCount: 0, source: "fixture", updatedAt: now))
+        try setSchedule("C", due: due, queue: "review", reps: 4, lastReviewedAt: now)
+
+        XCTAssertTrue(try world.graph.dueCards(now: now).isEmpty)
+        XCTAssertEqual(try world.graph.studyStats(now: now).dueCount, 0)
+        XCTAssertEqual(try world.graph.queueDueDates(), [due])
+        XCTAssertTrue(try world.graph.dueCards(now: due.addingTimeInterval(-1)).isEmpty)
+        let result = try world.graph.dueCards(now: due)
+        XCTAssertEqual(result.map(\.cardId), ["C"])
+        XCTAssertEqual(result.first?.belief, 0.98)
+        XCTAssertEqual(result.first?.mastery, 2.0)
+        XCTAssertEqual(try world.graph.studyStats(now: due).dueCount, 1)
+        XCTAssertEqual(try world.graph.queueDueDates(), [due])
+        XCTAssertEqual(try world.graph.studyStats(now: due).totalReviews, 0,
+                       "Merely querying or waiting cannot manufacture reviews")
+    }
+
+    func testSuspendedCardsAndUnenrolledWordsAreNotReviewTargets() throws {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        try seedCard(lemmaId: "L", cardId: "suspended", text: "draft", belief: nil)
+        try setSchedule("suspended", due: nil, queue: "suspended", reps: 0)
+        try seedCard(lemmaId: "L2", cardId: "suspended-old", text: "abandon", belief: 0.1)
+        try setSchedule("suspended-old", due: now.addingTimeInterval(-100), queue: "suspended", reps: 3)
+        try world.run(UserKnownSystem(), context: .batch(words: [(word: "trade-off", known: true)],
+                                                        source: "fixture"))
+        XCTAssertTrue(try world.graph.queueDueDates().isEmpty)
+        XCTAssertEqual(try world.graph.studyStats(now: now).dueCount, 0)
+        XCTAssertTrue(try world.graph.dueCards(now: now).isEmpty)
+        XCTAssertNil(try world.graph.cardForLemma("lemma:trade-off"))
+
+        // Resuming changes only the actual persisted queue state, not mastery.
+        try setSchedule("suspended-old", due: now.addingTimeInterval(-100), queue: "review", reps: 3)
+        XCTAssertEqual(try world.graph.dueCards(now: now).map(\.cardId), ["suspended-old"])
+        XCTAssertEqual(try world.graph.studyStats(now: now).dueCount, 1)
+        XCTAssertEqual(try world.graph.queueDueDates().count, 1)
+    }
+
+    func testScheduledReviewIsNotStarvedByManyNewCards() throws {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        for n in 0..<25 {
+            try seedCard(lemmaId: "new-L\(n)", cardId: "new-C\(n)", text: "new\(n)", belief: nil)
+        }
+        // Some legacy new cards have placeholder past dates; they are still new.
+        try setSchedule("new-C0", due: now.addingTimeInterval(-100 * 86400), queue: "new", reps: 0)
+        try seedCard(lemmaId: "old-L", cardId: "old-C", text: "trade-off", belief: 0.97)
+        try setSchedule("old-C", due: now.addingTimeInterval(-86400), queue: "review", reps: 4)
+        try seedCard(lemmaId: "learning-L", cardId: "learning-C", text: "draft", belief: nil)
+        try setSchedule("learning-C", due: now.addingTimeInterval(-60), queue: "learning", reps: 1)
+        try seedCard(lemmaId: "legacy-L", cardId: "legacy-C", text: "battle", belief: nil)
+        try setSchedule("legacy-C", due: nil, queue: "review", reps: 2)
+        XCTAssertEqual(try world.graph.dueCards(limit: 3, now: now).map(\.cardId),
+                       ["old-C", "learning-C", "legacy-C"])
+        XCTAssertEqual(try world.graph.dueCards(limit: 1, now: now).map(\.cardId), ["old-C"])
+        XCTAssertTrue(try world.graph.dueCards(limit: 0, now: now).isEmpty)
+        XCTAssertEqual(try world.graph.studyStats(now: now).dueCount, 28)
+        XCTAssertEqual(try world.graph.queueDueDates().count, 28)
     }
 }
