@@ -12,7 +12,7 @@ final class QuickLookupSession {
     private(set) var isPinned: Bool?
     private(set) var pinError: String?
     private let world: World
-    @ObservationIgnored private let lookupOverride: SystemDictionaryViewModel.DictionaryLookup?
+    private let lookupOverride: SystemDictionaryViewModel.DictionaryLookup?
     @ObservationIgnored private var pending: Task<Void, Never>?
 
     init(world: World, lookupOverride: SystemDictionaryViewModel.DictionaryLookup? = nil) {
