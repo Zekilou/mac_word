@@ -21,6 +21,8 @@ final class RewriteViewModel {
     var isGenerating: Bool = false
     var errorMessage: String?
     var resultArticle: GeneratedArticle?
+    /// 当前结果中未实际出现的目标词；原文保留并不意味着目标已完成。
+    var omittedTargetWords: [String] = []
     var history: [ArticleHistoryItem] = []
     var selectedArticle: StoredArticle?
     /// 生成阶段（进度展示）。
@@ -230,12 +232,15 @@ final class RewriteViewModel {
         isGenerating = true
         errorMessage = nil
         selectedArticle = nil
+        resultArticle = nil
+        omittedTargetWords = []
         genStage = nil
         defer { isGenerating = false }
         do {
             persistSettings()
             let targets = Self.parseTargets(targetsText)
             let targetIds = try resolveTargetIds(targets)
+            let surfaces = try world.graph.lemmaSurfaces(for: targetIds)
             let source = sourceText.isEmpty ? nil : sourceText
             let generator = try makeGenerator()
             let article = try await generator.generate(
@@ -248,6 +253,8 @@ final class RewriteViewModel {
                 article: article, targetLemmas: targetIds,
                 sourceText: source, topic: nil))
             resultArticle = article
+            let hits = Set(article.spans.filter(\.isTarget).compactMap(\.lemmaId))
+            omittedTargetWords = targetIds.filter { !hits.contains($0) }.compactMap { surfaces[$0] }
             genStage = nil
             loadHistory()
         } catch {
@@ -256,16 +263,9 @@ final class RewriteViewModel {
         }
     }
 
-    /// 把目标词文本逐个映射到 Lemma EntityID（findLemmaId 大小写不敏感）。
-    /// 未匹配的目标词静默跳过。
+    /// 复用创作的同一手动词解析入口；新词只登记词元，不声称学过。
     private func resolveTargetIds(_ targets: [String]) throws -> [EntityID] {
-        var ids: [EntityID] = []
-        for t in targets {
-            if let id = try world.graph.findLemmaId(byTextA: t.lowercased()) {
-                ids.append(id)
-            }
-        }
-        return ids
+        try ManualTargetResolver.resolve(targets, in: world)
     }
 
     // MARK: - 历史
@@ -282,6 +282,7 @@ final class RewriteViewModel {
     /// 选中一条历史 → 加载完整 Article 回看。
     func selectHistory(_ id: EntityID) {
         resultArticle = nil
+        omittedTargetWords = []
         do {
             selectedArticle = try world.graph.loadArticle(id: id)
         } catch {
