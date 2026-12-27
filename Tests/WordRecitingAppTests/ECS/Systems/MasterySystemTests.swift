@@ -137,11 +137,12 @@ final class MasterySystemTests: XCTestCase {
         for _ in 0..<12 { try record(["L1"], region, .seen, trust: 0) }
         let legacy = BKTModel.replay(events: Array(repeating: (.seen, 0.0), count: 12),
                                      prior: 0.30, distinctRegions: 1)
-        XCTAssertGreaterThanOrEqual(legacy, GraphQueries.dueBeliefCutoff)
+        XCTAssertGreaterThanOrEqual(legacy, 0.90) // Historical threshold, no longer a queue gate.
         try world.registry.upsertComponent(MasteryBeliefComponent(
             entityId: "L1", belief: legacy, opportunities: 12, lastEventAt: Date(),
             updatedAt: Date(), paramsVersion: "bkt-1"))
-        XCTAssertTrue(try world.graph.dueCards().isEmpty)
+        XCTAssertEqual(try world.graph.dueCards().map(\.cardId), ["C1"],
+                       "Even stale cached confidence cannot suppress an enrolled card")
 
         try world.run(MasterySystem(), context: .recompute(lemmaIds: ["L1"]))
         XCTAssertNil(try belief("L1"))

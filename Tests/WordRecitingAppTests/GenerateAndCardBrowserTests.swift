@@ -183,25 +183,25 @@ final class GenerateAndCardBrowserTests: XCTestCase {
         XCTAssertNil(happy.mastery, "未标记词保持无记录")
         XCTAssertEqual(happy.seenCount, 0)
 
-        // dueCards（背诵队列数据源）排除已会词：card-1(已会) 不出队，不会/无记录保留
+        // dueCards 保留已登记卡片；显式会与已有学习目标并不冲突。
         let due = try graph.dueCards(limit: 100)
-        XCTAssertFalse(due.contains { $0.cardId == "card-1" }, "已会词不应进背诵队列")
+        XCTAssertTrue(due.contains { $0.cardId == "card-1" }, "已会词的真实到期卡仍需复习")
         XCTAssertTrue(due.contains { $0.cardId == "card-2" && $0.mastery == 1.0 })
         XCTAssertTrue(due.contains { $0.cardId == "card-3" && $0.mastery == nil })
 
-        // studyStats.dueCount 与队列口径一致（排除已会）
+        // studyStats.dueCount 与队列口径一致
         let stats = try graph.studyStats()
-        XCTAssertEqual(stats.dueCount, 2, "到期统计应排除已会词")
+        XCTAssertEqual(stats.dueCount, 3, "已会卡的到期统计仍遵循排程")
 
         // cardForLemma（阅读评分数据源）同样带出
         let byLemma = try XCTUnwrap(graph.cardForLemma(seeded.abandonId))
         XCTAssertEqual(byLemma.mastery, 2.0)
     }
 
-    // MARK: - 背诵队列排除已会词：用户确认会的词不再要求背诵
+    // MARK: - 背诵队列不将已会误判为永久免复习
 
-    /// @ai: 用户需求——已确认会的词（mastery ≥ 1.999）不进背诵队列（含到期统计）。
-    func testDueCardsExcludesKnownWords() async throws {
+    /// 显式掌握是当前认知判断，不代表永久退出用户已选学习目标。
+    func testDueCardsIncludesKnownEnrolledWords() async throws {
         let seeded = try seedSmallDeck()
         // 三词三种状态：abandon=会、battle=不会、happy=学习中(1.5)
         try world.run(UserKnownSystem(), context: .markKnown(lemmaId: seeded.abandonId, source: "test"))
@@ -209,13 +209,13 @@ final class GenerateAndCardBrowserTests: XCTestCase {
         try world.run(UserKnownSystem(), context: .adjust(lemmaId: "lemma-3", delta: 0.5, source: "test"))
 
         let due = try graph.dueCards(limit: 100)
-        XCTAssertEqual(due.count, 2)
+        XCTAssertEqual(due.count, 3)
         XCTAssertTrue(due.contains { $0.lemmaId == seeded.battleId }, "不会词保留")
         XCTAssertTrue(due.contains { $0.lemmaId == "lemma-3" }, "学习中词保留（还需背诵）")
-        XCTAssertFalse(due.contains { $0.lemmaId == seeded.abandonId }, "已会词排除")
+        XCTAssertTrue(due.contains { $0.lemmaId == seeded.abandonId }, "已会词仍遵循卡片排期")
 
         let stats = try graph.studyStats()
-        XCTAssertEqual(stats.dueCount, 2)
+        XCTAssertEqual(stats.dueCount, 3)
     }
 
     // MARK: - 详情：lemmaDetail 返回释义 + 同义词 + 出现过的文章
