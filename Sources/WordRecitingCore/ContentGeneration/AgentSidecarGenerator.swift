@@ -38,6 +38,7 @@ public struct AgentSidecarGenerator: ContentGenerator {
                 mode: mode, sourceText: sourceText, targetLemmas: targetLemmas,
                 constraints: constraints, graph: graph)
         } catch let error as AgentSidecarError {
+            try Task.checkCancellation()
             onProgress?(.thought(GenThought(
                 id: "sidecar", kind: .info,
                 message: "Agent 管线不可用（\(error.localizedDescription)），回退本地管线",
@@ -79,17 +80,22 @@ public struct AgentSidecarGenerator: ContentGenerator {
 
         let stream = try client.generate(params: params)
         var body = ""
+        var publishedBody = false
+        var sawResult = false
         var skipped: [SkippedWord] = []
         do {
             for try await event in stream {
+                try Task.checkCancellation()
                 switch event {
                 case .stage(_, let stage):
                     onProgress?(.stage(stage))
                 case .thought(_, let thought):
                     onProgress?(.thought(thought))
                 case .token(_, let text):
+                    publishedBody = publishedBody || !text.isEmpty
                     onProgress?(.token(text))
                 case .result(_, let article, let sk):
+                    sawResult = true
                     body = article
                     skipped = sk
                 case .error(_, _, let message):
@@ -101,7 +107,15 @@ public struct AgentSidecarGenerator: ContentGenerator {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            try Task.checkCancellation()
+            // A fallback after visible tokens would concatenate two independent attempts.
+            if publishedBody { throw LLMClientError.incompleteResponse("sidecar stream failed after preview") }
             throw error
+        }
+        try Task.checkCancellation()
+        guard sawResult else {
+            if publishedBody { throw LLMClientError.incompleteResponse("sidecar EOF without result") }
+            throw AgentSidecarError.respondedError("sidecar EOF without result")
         }
 
         guard !body.isEmpty, !LocalLLMGenerator.isNoArticle(body) else {

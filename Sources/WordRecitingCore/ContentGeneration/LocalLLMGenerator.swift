@@ -278,6 +278,7 @@ public struct LocalLLMGenerator: ContentGenerator {
             let visible = streamGuard.guardValue.append(clean)
             if !visible.isEmpty { onProgress?(.token(AgenticPrompts.strippingMarkerLines(visible))) }
         }
+        try Task.checkCancellation()
         // 流结束：冲洗思考行提取器尾部（单行/无换行结尾不会被滞留丢失）
         flushThinkingStream(thinkBox: thinkBox, buffer: streamBox, guardBox: streamGuard, onProgress: onProgress)
         var body = AgenticPrompts.extractMarkedBody(streamBox.buffer.rawAll)
@@ -313,6 +314,7 @@ public struct LocalLLMGenerator: ContentGenerator {
                     let visible = polishGuard.guardValue.append(clean)
                     if !visible.isEmpty { onProgress?(.token(AgenticPrompts.strippingMarkerLines(visible))) }
                 })
+            try Task.checkCancellation()
             // 流结束：冲洗自查流尾部（防末尾无换行行被截断）
             flushThinkingStream(thinkBox: polishThinkBox, buffer: polishBox, guardBox: polishGuard, onProgress: onProgress)
             if let polished, !polished.isEmpty {
@@ -325,7 +327,8 @@ public struct LocalLLMGenerator: ContentGenerator {
             }
             onProgress?(.thought(GenThought(
                 id: "polish", kind: .polishing,
-                message: "润色完成", detail: nil, status: .done)))
+                message: polished == nil ? "润色未完整结束，保留原正文" : "润色完成",
+                detail: nil, status: polished == nil ? .failed : .done)))
         }
         // 最终正文兜底：容错剥离标记（防变体标记漏进展示）
         body = AgenticPrompts.extractMarkedBody(body)
@@ -353,6 +356,7 @@ public struct LocalLLMGenerator: ContentGenerator {
             }
         }
 
+        try Task.checkCancellation()
         return GeneratedArticle(
             body: body, spans: spans,
             generatorId: Self.identifier, tier: Self.tier,

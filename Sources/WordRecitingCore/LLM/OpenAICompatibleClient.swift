@@ -47,6 +47,7 @@ public struct OpenAICompatibleClient: LLMClient {
     }
 
     public func complete(prompt: String, maxTokens: Int, temperature: Double) async throws -> String {
+        try Task.checkCancellation()
         let body = try makeBody(prompt: prompt, maxTokens: effectiveMaxTokens(maxTokens),
                                 temperature: temperature, stream: false)
         do {
@@ -55,7 +56,7 @@ public struct OpenAICompatibleClient: LLMClient {
         } catch LLMClientError.thinkingOnly {
             // 收到 reasoning 但正文空（思考挤占预算/模型默认思考）→ 降级重试一次：显式关闭思考
             do {
-                let data = try await post(body: Self.fallbackBody(from: body, temperature: temperature))
+                let data = try await post(body: Self.fallbackBody(from: body, temperature: temperature, maxTokens: maxTokens))
                 return try Self.parseChatCompletion(data)
             } catch LLMClientError.thinkingOnly {
                 // 降级后仍无正文 → 归一为可理解的空响应错误
@@ -73,6 +74,7 @@ public struct OpenAICompatibleClient: LLMClient {
         prompt: String, maxTokens: Int, temperature: Double,
         onToken: @escaping @Sendable (String) -> Void
     ) async throws -> String {
+        try Task.checkCancellation()
         let body = try makeBody(prompt: prompt, maxTokens: effectiveMaxTokens(maxTokens),
                                 temperature: temperature, stream: true)
         do {
@@ -80,7 +82,7 @@ public struct OpenAICompatibleClient: LLMClient {
                                         onToken: onToken, isThinkingRequest: isThinking)
         } catch LLMClientError.thinkingOnly {
             // 收到 reasoning 但正文空（思考挤占预算/模型默认思考）→ 降级重试一次：显式关闭思考
-            let fallback = Self.fallbackBody(from: body, temperature: temperature)
+            let fallback = Self.fallbackBody(from: body, temperature: temperature, maxTokens: maxTokens)
             do {
                 return try await streamOnce(body: fallback, temperature: temperature,
                                             onToken: onToken, isThinkingRequest: false)
@@ -106,6 +108,7 @@ public struct OpenAICompatibleClient: LLMClient {
         do {
             (bytes, response) = try await session.bytes(for: request)
         } catch {
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
             throw LLMClientError.connection(connectionHint(underlying: error))
         }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
@@ -113,70 +116,54 @@ public struct OpenAICompatibleClient: LLMClient {
         }
         let idleLimit = isThinkingRequest ? thinkingIdleTimeout : idleTimeout
         let clock = IdleClockBox()
-        return try await withThrowingTaskGroup(of: String.self) { group in
-            // 主读取任务：逐行解析 SSE
-            group.addTask {
-                var accumulated = ""
-                var sawReasoning = false
-                var sawTruncation = false
-                for try await line in bytes.lines {
-                    clock.tick()
-                    guard line.hasPrefix("data:") else { continue }
-                    let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                    if payload == "[DONE]" { break }
-                    guard let data = payload.data(using: .utf8),
-                          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                          let choices = json["choices"] as? [[String: Any]],
-                          let choice = choices.first else { continue }
-                    // 输出被 token 上限截断（思考型下思考挤占正文空间）
-                    if (choice["finish_reason"] as? String) == "length" {
-                        sawTruncation = true
+        do {
+            return try await withThrowingTaskGroup(of: String.self) { group in
+                // 主读取任务：逐行解析 SSE
+                group.addTask {
+                    var stream = ChatSSEState()
+                    for try await line in bytes.lines {
+                        try Task.checkCancellation()
+                        clock.tick()
+                        let delta = try stream.consume(line)
+                        if let content = delta, !content.isEmpty {
+                            try Task.checkCancellation()
+                            onToken(content)
+                        }
+                        if stream.ended { break }
                     }
-                    guard let delta = choice["delta"] as? [String: Any] else { continue }
-                    // 思考段：delta.reasoning_content 非空（此时 content 通常为 null）→ 跳过
-                    if let reasoning = delta["reasoning_content"] as? String, !reasoning.isEmpty {
-                        sawReasoning = true
-                        continue
+                    try Task.checkCancellation()
+                    return try stream.result()
+                }
+                // 静默超时看门狗：连续 idleLimit 秒无字节 → 停止
+                group.addTask {
+                    while !Task.isCancelled {
+                        try await Task.sleep(for: .seconds(1))
+                        if Date().timeIntervalSince(clock.last) > idleLimit {
+                            throw LLMClientError.connection(
+                                "生成超时：连续 \(Int(idleLimit)) 秒未收到内容，已停止。")
+                        }
                     }
-                    guard let content = delta["content"] as? String, !content.isEmpty else { continue }
-                    accumulated += content
-                    onToken(content)
+                    return ""
                 }
-                guard !accumulated.isEmpty else {
-                    // 收到 reasoning 但正文空 → thinkingOnly（思考挤占正文，触发上层降级关闭思考）
-                    // 其余空响应 → emptyResponse（真没输出）
-                    throw sawReasoning ? LLMClientError.thinkingOnly : LLMClientError.emptyResponse
-                }
-                // 正文非空但被 max_tokens 硬截断（思考型思考耗尽预算）→ 也降级重试关闭思考
-                if sawTruncation && isThinkingRequest {
-                    throw LLMClientError.thinkingOnly
-                }
-                return accumulated
+                defer { group.cancelAll() }
+                let result = try await group.next() ?? ""
+                try Task.checkCancellation()
+                return result
             }
-            // 静默超时看门狗：连续 idleLimit 秒无字节 → 停止
-            group.addTask {
-                while !Task.isCancelled {
-                    try await Task.sleep(for: .seconds(1))
-                    if Date().timeIntervalSince(clock.last) > idleLimit {
-                        throw LLMClientError.connection(
-                            "生成超时：连续 \(Int(idleLimit)) 秒未收到内容，已停止。")
-                    }
-                }
-                return ""
-            }
-            let result = try await group.next() ?? ""
-            group.cancelAll()
-            return result
+        } catch {
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+            throw error
         }
     }
 
     /// 降级请求体：显式关闭思考（DeepSeek 默认 thinking.enabled，删除参数不生效）+ 恢复 temperature。
     /// @ai: 思考模式不支持 temperature；关闭思考后仍可正常传温度采样。
-    private static func fallbackBody(from body: [String: Any], temperature: Double) -> [String: Any] {
+    private static func fallbackBody(from body: [String: Any], temperature: Double, maxTokens: Int) -> [String: Any] {
         var fallback = body
         fallback["thinking"] = ["type": "disabled"]
         fallback.removeValue(forKey: "thinking_budget")
         fallback["temperature"] = temperature
+        fallback["max_tokens"] = maxTokens
         return fallback
     }
 
@@ -288,12 +275,14 @@ public struct OpenAICompatibleClient: LLMClient {
             (data, response) = try await session.data(for: request)
         } catch {
             // 网络层错误（连接拒绝 / 超时 / 无法解析主机名）→ 统一为 connection，给出可读提示
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
             throw LLMClientError.connection(connectionHint(underlying: error))
         }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             let text = String(data: data, encoding: .utf8) ?? ""
             throw LLMClientError.httpStatus(http.statusCode, text)
         }
+        try Task.checkCancellation()
         return data
     }
 
@@ -322,12 +311,17 @@ public struct OpenAICompatibleClient: LLMClient {
         }
         let reasoning = (message["reasoning_content"] as? String) ?? ""
         let finishReason = (first["finish_reason"] as? String) ?? ""
+        if !finishReason.isEmpty && finishReason != "stop" && finishReason != "length" {
+            throw LLMClientError.incompleteResponse(finishReason)
+        }
+        if finishReason == "length" && reasoning.isEmpty { throw LLMClientError.incompleteResponse(finishReason) }
         guard let content = message["content"] as? String, !content.isEmpty else {
             throw reasoning.isEmpty ? LLMClientError.emptyResponse : LLMClientError.thinkingOnly
         }
-        // 正文被 max_tokens 硬截断（思考型思考挤占正文空间）→ 降级重试关闭思考
-        if finishReason == "length" && !reasoning.isEmpty {
-            throw LLMClientError.thinkingOnly
+        // Non-streaming responses have no published preview; one thinking fallback is safe.
+        if finishReason == "length" && !reasoning.isEmpty { throw LLMClientError.thinkingOnly }
+        if !finishReason.isEmpty && finishReason != "stop" {
+            throw LLMClientError.incompleteResponse(finishReason)
         }
         return content
     }
@@ -351,5 +345,58 @@ final class IdleClockBox: @unchecked Sendable {
     func tick() {
         lock.lock(); defer { lock.unlock() }
         _last = Date()
+    }
+}
+
+ 
+/// Single-attempt SSE state. A terminal stop or [DONE] is required; EOF alone is not success.
+/// Thinking-only fallback is valid only before any visible content has been emitted.
+struct ChatSSEState {
+    private(set) var accumulated = ""
+    private var sawReasoning = false
+    private var finishReason: String?
+    private(set) var ended = false
+
+    mutating func consume(_ line: String) throws -> String? {
+        guard !ended, line.hasPrefix("data:") else { return nil }
+        let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+        if payload == "[DONE]" {
+            ended = true
+            return nil
+        }
+        guard let data = payload.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw LLMClientError.decoding("invalid SSE payload")
+        }
+        if json["error"] != nil { throw LLMClientError.incompleteResponse("provider error event") }
+        guard let choices = json["choices"] as? [[String: Any]] else {
+            throw LLMClientError.decoding("missing SSE choices")
+        }
+        guard let choice = choices.first else { return nil } // usage-only
+        let delta = choice["delta"] as? [String: Any]
+        if let reasoning = delta?["reasoning_content"] as? String, !reasoning.isEmpty {
+            sawReasoning = true
+        }
+        let content = delta?["content"] as? String
+        if let content { accumulated += content }
+        if let reason = choice["finish_reason"] as? String, !reason.isEmpty {
+            finishReason = reason
+            ended = true
+        }
+        return content
+    }
+
+    func result() throws -> String {
+        guard ended else { throw LLMClientError.incompleteResponse("unexpected EOF") }
+        if let reason = finishReason, reason != "stop" {
+            if reason == "length" && accumulated.isEmpty && sawReasoning {
+                throw LLMClientError.thinkingOnly
+            }
+            throw LLMClientError.incompleteResponse(reason)
+        }
+        guard !accumulated.isEmpty else {
+            throw sawReasoning ? LLMClientError.thinkingOnly : LLMClientError.emptyResponse
+        }
+        return accumulated
     }
 }
