@@ -137,6 +137,15 @@ enum SchemaMigrator {
         m.registerMigration("v9_strip_slash_phonetic") { db in
             try StoredTextSanitizer.stripHeadwordTails(db)
         }
+        // v10：用户主动收藏的词，与掌握度 / 暴露 / 复习记录完全独立。
+        m.registerMigration("v10_word_pin") { db in
+            try db.execute(sql: """
+                CREATE TABLE comp_word_pin (
+                    entity_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+                    pinned_at DATETIME NOT NULL
+                )
+                """)
+        }
         try m.migrate(writer)
     }
 
