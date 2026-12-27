@@ -24,7 +24,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         visualEffectView.blendingMode = .behindWindow
         visualEffectView.state = .active
 
-        let world = makeWorld()
+        let world: World
+        do {
+            world = try makeWorld()
+        } catch {
+            // Do not enter an apparently usable learning session backed by a disposable database.
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = "无法打开学习数据库"
+            alert.informativeText = "为保护你的学习记录，应用不会使用临时内存数据库。请检查数据目录、磁盘空间及文件权限，必要时恢复备份，再重新打开应用。\n\n\(error.localizedDescription)"
+            alert.addButton(withTitle: "退出应用")
+            _ = alert.runModal()
+            NSApplication.shared.terminate(nil)
+            return
+        }
         let hostingView = NSHostingView(rootView: ContentView(world: world))
         hostingView.translatesAutoresizingMaskIntoConstraints = false
         visualEffectView.addSubview(hostingView)
@@ -80,27 +93,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 构建持久化 World：~/Library/Application Support/wordincontxt/db.sqlite。
-    /// 若存在旧目录 WordRecitingApp 而新目录不存在，自动做一次性迁移。
-    /// 文件 DB 失败时回退 in-memory（保证 app 可启动）。
-    private func makeWorld() -> World {
-        do {
-            let dir = try AppIdentity.ensureSupportDirectory()
-            let dbPath = dir.appendingPathComponent("db.sqlite").path
-            let appDB = try AppDatabase.file(dbPath)
-            let world = World(database: appDB)
-            // 词频坐标回填（幂等，资源缺失时自动跳过）
-            VocabularyMaintenance.backfillLemmaFrequency(world: world)
-            VocabularyMaintenance.backfillMastery(world: world)
-            VocabularyMaintenance.backfillDailyStats(world: world)
-            return world
-        } catch {
-            // 回退：进程内内存库（关 app 即丢，仅用于兜底启动）
-            let appDB = (try? AppDatabase.inMemory()) ?? (try! AppDatabase.inMemory())
-            let world = World(database: appDB)
-            VocabularyMaintenance.backfillLemmaFrequency(world: world)
-            VocabularyMaintenance.backfillMastery(world: world)
-            VocabularyMaintenance.backfillDailyStats(world: world)
-            return world
-        }
+    /// 失败时让启动调用方处理错误；绝不能伪装成可持久化的内存学习会话。
+    private func makeWorld() throws -> World {
+        let dir = try AppIdentity.ensureSupportDirectory()
+        return try PersistentWorldLoader.open(directory: dir)
     }
 }
