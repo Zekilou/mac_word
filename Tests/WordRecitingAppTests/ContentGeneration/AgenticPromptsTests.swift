@@ -64,8 +64,10 @@ final class AgenticPromptsTests: XCTestCase {
     func testParseVerification() {
         XCTAssertTrue(AgenticPrompts.parseVerification("Yes, same."))
         XCTAssertFalse(AgenticPrompts.parseVerification("No, meaning changed."))
-        XCTAssertTrue(AgenticPrompts.parseVerification("not sure"), "无法识别默认通过")
-        XCTAssertTrue(AgenticPrompts.parseVerification(nil))
+        XCTAssertFalse(AgenticPrompts.parseVerification("not sure"), "不明确不等于语义通过")
+        XCTAssertFalse(AgenticPrompts.parseVerification(nil))
+        XCTAssertFalse(AgenticPrompts.parseVerification(""))
+        XCTAssertTrue(AgenticPrompts.parseVerification("\"Yes\", same."))
     }
 
     // MARK: - 衔接润色
