@@ -36,3 +36,16 @@ public final class AppDatabase: Sendable {
         try SchemaMigrator.migrate(dbWriter)
     }
 }
+
+/** The normal application entry point always uses a persistent store.
+    Errors propagate to the startup UI instead of silently switching to memory. */
+public enum PersistentWorldLoader {
+    public static func open(directory: URL) throws -> World {
+        let database = try AppDatabase.file(directory.appendingPathComponent("db.sqlite").path)
+        let world = World(database: database)
+        VocabularyMaintenance.backfillLemmaFrequency(world: world)
+        VocabularyMaintenance.backfillMastery(world: world)
+        VocabularyMaintenance.backfillDailyStats(world: world)
+        return world
+    }
+}
