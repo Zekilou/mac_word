@@ -86,7 +86,7 @@ final class AnalyticsViewModel {
             profile = VocabularyProfileBuilder.build(
                 bandStats: bandStats, bandFamilyCounts: counts)
             loadMemoryQuality()
-            loadBehavior()
+            try loadBehavior()
             loadForecast()
             loadAbility()
             errorMessage = nil
@@ -120,8 +120,8 @@ final class AnalyticsViewModel {
     }
 
     /// 学习行为：日快照 / 连续天数 / 时段分布 / 复习量。
-    private func loadBehavior() {
-        dailyStats = (try? DailyStatRecorder.loadAll(world: world)) ?? []
+    private func loadBehavior() throws {
+        dailyStats = try DailyStatRecorder.loadFresh(world: world)
         streak = StreakCalculator.current(dailyStats, endingOn: Date())
         hourBins = BehaviorBuilder.hourDistribution(reviewRecords)
         retentionTrend = dailyStats.points(ifPresent: { $0.retention })

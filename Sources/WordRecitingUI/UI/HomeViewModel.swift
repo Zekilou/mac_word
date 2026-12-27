@@ -51,7 +51,7 @@ final class HomeViewModel {
                 knownThreshold: WordMarkState.knownThreshold,
                 unknownThreshold: WordMarkState.unknownThreshold)
             stats = try world.graph.studyStats()
-            dailyStats = try DailyStatRecorder.loadAll(world: world)
+            dailyStats = try DailyStatRecorder.loadFresh(world: world)
             streak = StreakCalculator.current(dailyStats, endingOn: Date())
             weakLemmas = try world.graph.weakLemmaDetails(limit: 3)
             let bandStats = try world.graph.masteryByBand()
@@ -62,6 +62,8 @@ final class HomeViewModel {
             overview = try? world.graph.masteryOverview()
             errorMessage = nil
         } catch {
+            dailyStats = []
+            streak = 0
             errorMessage = "\(error)"
         }
     }

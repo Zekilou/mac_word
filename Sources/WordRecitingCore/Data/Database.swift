@@ -46,9 +46,9 @@ public enum PersistentWorldLoader {
     public static func open(directory: URL) throws -> World {
         let database = try AppDatabase.file(directory.appendingPathComponent("db.sqlite").path)
         let world = World(database: database)
-        VocabularyMaintenance.backfillLemmaFrequency(world: world)
-        VocabularyMaintenance.backfillMastery(world: world)
-        VocabularyMaintenance.backfillDailyStats(world: world)
+        // Do not expose an inconsistent posterior to the due queue.
+        // Daily analytics is derived separately, lazily on first use.
+        try VocabularyMaintenance.prepareLearningState(world: world)
         return world
     }
 }
