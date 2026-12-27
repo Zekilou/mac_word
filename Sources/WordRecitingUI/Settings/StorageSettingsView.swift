@@ -52,10 +52,11 @@ struct StorageSettingsView: View {
     private var dataSection: some View {
         section("数据存储") {
             VStack(alignment: .leading, spacing: Space.m) {
-                infoRow("数据库位置", dataDirectory.path)
+                infoRow("数据库位置", dataDirectory?.path ?? "当前没有持久化数据库")
                 infoRow("数据库大小", sizeText(dbSize))
                 HStack(spacing: Space.m) {
-                    DButton("打开数据目录", rank: .secondary, icon: "folder") {
+                    DButton("打开数据目录", rank: .secondary, icon: "folder",
+                            disabled: dataDirectory == nil) {
                         openDataDirectory()
                     }
                     Spacer()
@@ -140,7 +141,7 @@ struct StorageSettingsView: View {
     // MARK: - 动作
 
     private func refresh() {
-        dbSize = fileSize(dbURL) ?? 0
+        dbSize = world.database.fileURL.flatMap { fileSize($0) } ?? 0
         let models = store.discoveredModels()
         modelTotalBytes = models.reduce(0) { $0 + $1.fileSizeBytes }
         unusedModelCount = store.unusedModels(selectedPath: settings.localModelPath).count
@@ -172,13 +173,10 @@ struct StorageSettingsView: View {
 
     // MARK: - 工具
 
-    private var dataDirectory: URL {
-        (try? AppIdentity.ensureSupportDirectory())
-            ?? FileManager.default.temporaryDirectory
-                .appendingPathComponent(AppIdentity.supportDirName, isDirectory: true)
+    // Report the actual loaded store, not a guessed path or a newly created temporary directory.
+    private var dataDirectory: URL? {
+        world.database.fileURL?.deletingLastPathComponent()
     }
-
-    private var dbURL: URL { dataDirectory.appendingPathComponent("db.sqlite") }
 
     // MARK: - 备份 / 导出
 
@@ -238,7 +236,8 @@ struct StorageSettingsView: View {
     }
 
     private func openDataDirectory() {
-        NSWorkspace.shared.open(dataDirectory)
+        guard let directory = dataDirectory else { return }
+        NSWorkspace.shared.open(directory)
     }
 
     // MARK: - 复用
