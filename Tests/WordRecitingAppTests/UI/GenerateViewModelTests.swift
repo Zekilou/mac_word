@@ -33,6 +33,44 @@ final class GenerateViewModelTests: XCTestCase {
         GenerateViewModel(world: world, settings: AppSettings(defaults: defaults))
     }
 
+    @MainActor func testManualTargetsUseExistingAndCreatePendingLemmaWithoutCardOrEvent() throws {
+        let known = try ManualTargetResolver.resolve(["study"], in: world)
+        let vm = makeVM()
+        vm.pickedLemmaIds.formUnion(known)
+        vm.targetsText = "STUDIES,resilient, Resilient"
+        let ids = try vm.resolveTargets()
+        XCTAssertEqual(ids.count, 2)
+        XCTAssertTrue(ids.contains(known[0]))
+        let newID = try XCTUnwrap(world.graph.findLemmaId(byTextA: "resilient"))
+        XCTAssertTrue(ids.contains(newID))
+        XCTAssertNil(try world.graph.cardForLemma(newID))
+        XCTAssertNil(try world.graph.lemmaMastery(lemmaId: newID))
+        XCTAssertNil(try world.graph.masteryBelief(lemmaId: newID))
+        XCTAssertTrue(try world.graph.wordEvents(lemmaId: newID).isEmpty)
+        XCTAssertEqual(try vm.resolveTargets(), ids, "再次解析不产生新词元")
+    }
+
+    @MainActor func testInvalidManualTargetRejectsWholeBatch() throws {
+        let vm = makeVM()
+        vm.targetsText = "resilient, 123"
+        XCTAssertThrowsError(try vm.resolveTargets())
+        XCTAssertNil(try world.graph.findLemmaId(byTextA: "resilient"))
+    }
+
+    @MainActor func testGenerationFailureDoesNotCreateExposure() throws {
+        let vm = makeVM()
+        vm.generatorTier = .processLocal
+        vm.settings.localModelPath = nil
+        vm.targetsText = "resilient"
+        vm.runGenerate()
+        XCTAssertNotNil(vm.errorMessage)
+        let id = try XCTUnwrap(world.graph.findLemmaId(byTextA: "resilient"))
+        XCTAssertNil(try world.graph.lemmaMastery(lemmaId: id))
+        XCTAssertNil(try world.graph.masteryBelief(lemmaId: id))
+        XCTAssertTrue(try world.graph.wordEvents(lemmaId: id).isEmpty)
+        XCTAssertNil(try world.graph.cardForLemma(id))
+    }
+
     // MARK: - 档位与远端服务类型
 
     @MainActor func testDefaultTierIsRemoteOllama() {
