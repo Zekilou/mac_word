@@ -30,12 +30,35 @@ public struct ImportSystem: System {
         var handledLemmaIDs = Set<EntityID>()        // 复用的 lemma（跳过 node/组件插入）
         // 待追加释义（须在 lemma node 插入后执行以满足 FK）
         var pendingDefinitions: [(lemmaId: EntityID, definition: String, source: String)] = []
+        let cardEdgesByLemma = Dictionary(grouping: context.edges.filter { $0.rel == .instantiates },
+                                             by: \.dstId)
         for spec in context.nodes where spec.kind == .lemma {
             guard let tc = textByEntity[spec.id], let raw = tc.textA else { continue }
-            let normalized = WordNormalizer.normalize(raw)
+            let normalized = WordNormalizer.surfaceKey(raw)
             guard !normalized.isEmpty else { continue }
             let source = "deck:\(context.deckId)"
             let def = tc.textB ?? ""
+
+            // Re-import of a historical deck: preserve the existing edge destinations and
+            // review identity even if the old stemmer conflated this form with another.
+            // Do not propagate a historic assignment into new cards in another deck.
+            let cardEdges = cardEdgesByLemma[spec.id] ?? []
+            let priorEdges = normalized == WordNormalizer.normalize(raw) ? [] : cardEdges
+            let historical = try priorEdges.compactMap { edge in
+                try String.fetchOne(db, sql: """
+                    SELECT dst_id FROM edges WHERE id = ? AND src_id = ?
+                    AND rel_type = 'instantiates'
+                    """, arguments: [edge.id, edge.srcId])
+            }
+            if !priorEdges.isEmpty, historical.count == priorEdges.count,
+               Set(historical).count == 1, let actual = historical.first {
+                lemmaIdMap[spec.id] = actual
+                handledLemmaIDs.insert(spec.id)
+                if !def.isEmpty {
+                    pendingDefinitions.append((actual, def, source))
+                }
+                continue
+            }
 
             // 批内已决议 → 复用
             if let actual = batchLemmaKey[normalized] {
