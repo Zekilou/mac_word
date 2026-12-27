@@ -60,14 +60,14 @@ struct StudyView: View {
                 roundProgress
             }
             Spacer()
-            if vm.hasRatedCurrent {
+            if vm.canUndoRating {
                 Button {
                     vm.undoLastRating()
                 } label: {
                     Label("撤销", systemImage: "arrow.uturn.backward")
                 }
                 .buttonStyle(.plain)
-                .help("回到刚才那张卡（调度已经写库，这里只放回队列）")
+                .help("撤销上次评分与调度，并回到刚才那张卡")
             }
             Button { vm.reload() } label: {
                 Image(systemName: "arrow.clockwise")
