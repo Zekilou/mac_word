@@ -161,9 +161,9 @@ final class ContentGenSystemTests: XCTestCase {
 
         let body = "forsake the tiny cat."
         let spans = [
-            SpanInfo(start: 0, end: 6, isTarget: true, lemmaId: "B",
+            SpanInfo(start: 0, end: 7, isTarget: true, lemmaId: "B",
                      surfaceForm: "forsake", replacedFrom: "abandon", weight: 0.9, sourceType: "user"),
-            SpanInfo(start: 11, end: 15, isTarget: true, lemmaId: "D",
+            SpanInfo(start: 12, end: 16, isTarget: true, lemmaId: "D",
                      surfaceForm: "tiny", replacedFrom: "small", weight: 0.8, sourceType: "wordnet"),
         ]
         let article = GeneratedArticle(

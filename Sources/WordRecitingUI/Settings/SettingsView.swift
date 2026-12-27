@@ -20,6 +20,11 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: Space.section) {
                 generationSection
                 apiConfigSection
+                if let warning = vm.settings.credentialStorageWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
                 generationParamsSection
                 embeddingSection
                 localModelSection

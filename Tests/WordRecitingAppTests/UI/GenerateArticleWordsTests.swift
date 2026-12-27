@@ -28,9 +28,9 @@ final class GenerateArticleWordsTests: XCTestCase {
         GenerateViewModel(world: world, settings: AppSettings(defaults: defaults))
     }
 
-    private func targetSpan(_ start: Int, _ end: Int, lemmaId: String) -> SpanInfo {
+    private func targetSpan(_ start: Int, _ end: Int, lemmaId: String, surface: String = "battle") -> SpanInfo {
         SpanInfo(start: start, end: end, isTarget: true, lemmaId: lemmaId,
-                 surfaceForm: "", replacedFrom: nil)
+                 surfaceForm: surface, replacedFrom: nil)
     }
 
     // MARK: - 分词 + 目标词匹配
@@ -53,11 +53,25 @@ final class GenerateArticleWordsTests: XCTestCase {
     }
 
     /// 屈折变体归一化：Battles → battle。
-    func testMakeArticleWordsNormalizesInflection() {
+    func testMakeArticleWordsRetainsUnverifiedInflection() {
         let body = "Battles are fought"
         let words = GenerateViewModel.makeArticleWords(body: body, spans: [])
-        XCTAssertEqual(words[0].lemma, "battle")
+        XCTAssertEqual(words[0].lemma, "battles")
         XCTAssertEqual(words[0].surface, "Battles")
+    }
+
+    func testTargetPhraseIsOneInteractionAndPartialSpanIsNotTarget() {
+        let phrase = GenerateViewModel.makeArticleWords(
+            body: "take up a hobby", spans: [targetSpan(0, 7, lemmaId: "lemma:take up", surface: "take up")])
+        XCTAssertEqual(phrase.map(\.surface), ["take up", "a", "hobby"])
+        XCTAssertEqual(phrase.first?.lemmaId, "lemma:take up")
+        let partial = GenerateViewModel.makeArticleWords(
+            body: "physics", spans: [targetSpan(0, 6, lemmaId: "lemma:physic", surface: "physic")])
+        XCTAssertEqual(partial.first?.lemma, "physics")
+        XCTAssertNil(partial.first?.lemmaId)
+        let stale = GenerateViewModel.makeArticleWords(
+            body: "draft", spans: [targetSpan(0, 5, lemmaId: "lemma:other", surface: "other")])
+        XCTAssertNil(stale.first?.lemmaId)
     }
 
     // MARK: - 渲染 token（词 + 标点）

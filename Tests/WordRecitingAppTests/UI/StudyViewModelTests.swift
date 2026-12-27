@@ -1,4 +1,5 @@
 import XCTest
+import GRDB
 @testable import WordRecitingCore
 @testable import WordRecitingUI
 
@@ -215,12 +216,45 @@ final class StudyViewModelTests: XCTestCase {
         vm.flip()
         vm.rate(.good)
 
+        XCTAssertTrue(vm.canUndoRating)
         vm.undoLastRating()
 
+        XCTAssertNil(try schedule("C1"))
+        XCTAssertEqual(vm.stats?.totalReviews, 0)
+        XCTAssertFalse(vm.ratedCardIds.contains("C1"))
+        XCTAssertFalse(vm.canUndoRating)
         XCTAssertEqual(vm.currentCard?.cardId, "C1")
         XCTAssertFalse(vm.isFront, "撤销后停在用户刚看的释义面")
         XCTAssertFalse(vm.hasRatedCurrent)
         XCTAssertTrue(vm.canRate)
+    }
+
+    func testFailedRatingKeepsCardAndRetryCommitsOnce() throws {
+        try makeCard("C1")
+        let vm = vm()
+        vm.queue = [cardItem("C1")]
+        vm.flip()
+        try appDB.dbWriter.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER reject_review BEFORE INSERT ON comp_review_event
+                BEGIN SELECT RAISE(ABORT, 'mock write failure'); END
+                """)
+        }
+        vm.rate(.good)
+        XCTAssertEqual(vm.currentCard?.cardId, "C1")
+        XCTAssertTrue(vm.canRate)
+        XCTAssertNotNil(vm.errorMessage)
+        XCTAssertNil(try schedule("C1"))
+        try appDB.dbWriter.write { db in
+            try db.execute(sql: "DROP TRIGGER reject_review")
+        }
+        vm.rate(.good)
+        XCTAssertNil(vm.errorMessage)
+        XCTAssertEqual(vm.stats?.totalReviews, 1)
+        XCTAssertTrue(vm.canUndoRating, "最后一张评分后也能撤销")
+        vm.undoLastRating()
+        XCTAssertEqual(vm.currentCard?.cardId, "C1")
+        XCTAssertEqual(vm.stats?.totalReviews, 0)
     }
 
     // MARK: - 调度算法生效

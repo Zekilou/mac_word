@@ -27,7 +27,8 @@ final class DailyStatRecorderTests: XCTestCase {
             entityId: id, textA: id, textB: nil, language: nil))
         if let band {
             try world.registry.upsertComponent(LemmaFrequencyComponent(
-                entityId: id, band: band, freqRank: 1, source: "test"))
+                entityId: id, band: band, freqRank: 1,
+                source: try XCTUnwrap(WordFrequency.bundled?.sourceName)))
         }
     }
 
@@ -232,6 +233,21 @@ final class DailyStatRecorderTests: XCTestCase {
         XCTAssertEqual(loaded, rebuilt.sorted { $0.date < $1.date })
     }
 
+
+    func testPassiveEventsRemainInActivityButDoNotBecomeKnownWords() throws {
+        try seedLemma("L1", band: 1)
+        for i in 0..<12 {
+            try insertEvent("e\(i)", lemma: "L1", kind: .seen, trust: 0,
+                            at: day(2026, 1, 1))
+        }
+        let stat = try XCTUnwrap(try rebuild(today: day(2026, 1, 1)).last)
+        XCTAssertEqual(stat.events, 12)
+        XCTAssertEqual(stat.newWords, 1)
+        XCTAssertEqual(stat.known + stat.learning + stat.unknown, 0)
+        try world.run(MasterySystem(), context: .recompute(lemmaIds: ["L1"]))
+        XCTAssertNil(try world.graph.masteryBelief(lemmaId: "L1"))
+    }
+
     func testEmptyDatabaseEmitsNothing() throws {
         XCTAssertTrue(try rebuild(today: day(2026, 1, 1)).isEmpty)
         XCTAssertTrue(try DailyStatRecorder.loadAll(world: world).isEmpty)
@@ -245,5 +261,20 @@ final class DailyStatRecorderTests: XCTestCase {
         let stat = try XCTUnwrap(try rebuild(today: day(2026, 1, 1)).last)
 
         XCTAssertGreaterThan(stat.estimatedFamilies ?? 0, 0.8)
+    }
+    func testDailyAndLiveProfileCountSameFamilyOnlyOnce() throws {
+        let now = day(2026, 1, 1)
+        try seedLemma("family-a", band: 2)
+        try seedLemma("family-b", band: 2)
+        try insertEvent("a", lemma: "family-a", kind: .markKnown, trust: 1, at: now)
+        try insertEvent("b", lemma: "family-b", kind: .markUnknown, trust: 1, at: now)
+        try world.run(MasterySystem(), context: .recomputeAll)
+        let live = VocabularyProfileBuilder.build(
+            bandStats: try world.graph.masteryByBand(),
+            bandFamilyCounts: WordFrequency.bundled?.bandFamilyCounts ?? [:])
+        let day = try XCTUnwrap(rebuild(today: now).last)
+        XCTAssertEqual(live.observedFamilies, 1)
+        XCTAssertEqual(day.estimatedFamilies ?? -1, live.observedSignalTotal, accuracy: 0.0001)
+        XCTAssertLessThanOrEqual(live.observedSignalTotal, 1)
     }
 }

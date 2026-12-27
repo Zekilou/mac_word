@@ -20,12 +20,12 @@ struct LemmaSystem: System {
 
     // MARK: - 共享 findOrCreate（LemmaSystem / UserKnownSystem / ImportSystem 复用）
 
-    /// 按归一化词形查找 Lemma；不存在则新建（id = "lemma:<归一化词形>"）。
+    /// 按字面词面查找 Lemma；不存在则新建（不以猜测的词干合并学习记录）。
     /// 已存在的 Lemma：主释义不覆盖，仅把新来源释义追加到 comp_lemma_definitions。
     static func findOrCreateLemma(
         world: World, db: Database, input: LemmaInput
     ) throws -> EntityID? {
-        let normalized = WordNormalizer.normalize(input.textA)
+        let normalized = WordNormalizer.surfaceKey(input.textA)
         guard !normalized.isEmpty else { return nil }
 
         // 已存在 → 复用；追加新来源释义（去重，不覆盖）

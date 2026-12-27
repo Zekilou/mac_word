@@ -199,7 +199,14 @@ struct RewriteView: View {
             }
             ScrollView {
                 if let article = vm.resultArticle {
-                    diffText(body: article.body, spans: article.spans)
+                    VStack(alignment: .leading, spacing: Space.m) {
+                        if !vm.omittedTargetWords.isEmpty {
+                            Text("未自然融入：\(vm.omittedTargetWords.joined(separator: "、"))")
+                                .font(Type.caption).foregroundStyle(Ink.secondary)
+                                .padding(.horizontal, Space.m)
+                        }
+                        diffText(body: article.body, spans: article.spans)
+                    }
                 } else if let stored = vm.selectedArticle {
                     diffText(body: stored.body, spans: stored.spans)
                 } else {

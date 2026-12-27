@@ -51,7 +51,6 @@ public enum DailyStatRecorder {
                         calendar: Calendar = .current) throws -> [DailyStat] {
         let events = try world.graph.allWordEvents(db)
         let frequencies = try world.graph.allLemmaFrequencies(db)
-        let regionCounts = try world.graph.distinctRegionCounts(db)
         let ratings = try world.graph.allReviewRecords(db)
         let today = dayKey(now, calendar: calendar)
 
@@ -62,8 +61,10 @@ public enum DailyStatRecorder {
         bandByLemma.reserveCapacity(frequencies.count)
         for (lemmaId, row) in frequencies { bandByLemma[lemmaId] = row.band }
         let bandFamilyCounts = WordFrequency.bundled?.bandFamilyCounts ?? [:]
+        let frequencySource = WordFrequency.bundled?.sourceName
 
         var belief: [EntityID: Double] = [:]
+        var projections: [EntityID: BKTEvidenceProjection] = [:]
         var firstSeen = Set<EntityID>()
         var byDay: [String: DailyStat] = [:]
         var currentDay: String?
@@ -75,6 +76,7 @@ public enum DailyStatRecorder {
             if let open = currentDay, day != open {
                 byDay[open] = snapshot(day: open, belief: belief, bandByLemma: bandByLemma,
                                        bandFamilyCounts: bandFamilyCounts,
+                                       frequencies: frequencies, frequencySource: frequencySource,
                                        events: dayEvents, newWords: dayNewWords)
                 dayEvents = 0
                 dayNewWords = 0
@@ -82,22 +84,21 @@ public enum DailyStatRecorder {
             currentDay = day
 
             let lemmaId = event.lemmaId
-            let base = belief[lemmaId]
-                ?? BKTModel.prior(band: bandByLemma[lemmaId], parameters: parameters)
             if firstSeen.insert(lemmaId).inserted { dayNewWords += 1 }
-            if let kind = WordEventKind(rawValue: event.kind) {
-                belief[lemmaId] = BKTModel.update(
-                    belief: base, kind: kind, trust: event.trust,
-                    distinctRegions: regionCounts[lemmaId] ?? 1,
-                    parameters: parameters)
-            } else {
-                belief[lemmaId] = base
+            var projection = projections[lemmaId] ?? BKTEvidenceProjection()
+            projection.observe(event, prior: BKTModel.prior(band: bandByLemma[lemmaId],
+                                                              parameters: parameters),
+                               parameters: parameters)
+            projections[lemmaId] = projection
+            if let posterior = projection.belief {
+                belief[lemmaId] = posterior
             }
             dayEvents += 1
         }
         if let currentDay {
             byDay[currentDay] = snapshot(day: currentDay, belief: belief, bandByLemma: bandByLemma,
                                          bandFamilyCounts: bandFamilyCounts,
+                                         frequencies: frequencies, frequencySource: frequencySource,
                                          events: dayEvents, newWords: dayNewWords)
         }
 
@@ -146,18 +147,15 @@ public enum DailyStatRecorder {
     private static func snapshot(day: String, belief: [EntityID: Double],
                                  bandByLemma: [EntityID: Int],
                                  bandFamilyCounts: [Int: Int],
+                                 frequencies: [EntityID: GraphQueries.LemmaFrequencyRow],
+                                 frequencySource: String?,
                                  events: Int, newWords: Int) -> DailyStat {
         var known = 0
         var learning = 0
         var unknown = 0
         var knownByBand: [String: Int] = [:]
-        var observedByBand: [Int: (count: Int, sum: Double)] = [:]
         for (lemmaId, value) in belief {
             let band = bandByLemma[lemmaId] ?? 0
-            var entry = observedByBand[band] ?? (count: 0, sum: 0)
-            entry.count += 1
-            entry.sum += value
-            observedByBand[band] = entry
 
             if value >= knownThreshold {
                 known += 1
@@ -168,12 +166,11 @@ public enum DailyStatRecorder {
                 learning += 1
             }
         }
-        let bandStats = observedByBand.map {
-            BandStat(band: $0.key, observedCount: $0.value.count, sumBelief: $0.value.sum)
-        }
+        let bandStats = VocabularyProfileBuilder.bandStats(
+            beliefs: belief, frequencies: frequencies, source: frequencySource)
         let estimated = VocabularyProfileBuilder
             .build(bandStats: bandStats, bandFamilyCounts: bandFamilyCounts)
-            .estimatedKnownTotal
+            .observedSignalTotal
         return DailyStat(date: day, known: known, learning: learning, unknown: unknown,
                          events: events, newWords: newWords, reviews: 0, retention: nil,
                          knownByBand: knownByBand, estimatedFamilies: estimated)

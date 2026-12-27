@@ -148,8 +148,8 @@ final class StudySystemTests: XCTestCase {
         let ids = Set(due.map(\.cardId))
         XCTAssertEqual(ids, ["card-1", "card-2"])
         XCTAssertFalse(ids.contains("card-3"))
-        // 新卡（card-2，无 due_at）排最前
-        XCTAssertEqual(due.first?.cardId, "card-2")
+        // 真实已到期的卡优先，避免新卡积压导致旧词一直得不到复习。
+        XCTAssertEqual(due.first?.cardId, "card-1")
     }
 
     func testDueCardsCarriesLemmaAndDefinition() throws {

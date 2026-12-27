@@ -22,7 +22,7 @@ final class LemmaSystemTests: XCTestCase {
             textA: textA, textB: definition, source: source,
             definition: definition, createdAt: now)))
         // 用归一化词形反查（变体/音标尾巴词形归并后 lemma 的 text_a 是干净词形）
-        return try XCTUnwrap(graph.findLemmaId(byTextA: WordNormalizer.normalize(textA)))
+        return try XCTUnwrap(graph.findLemmaId(byTextA: WordNormalizer.surfaceKey(textA)))
     }
 
     private func count(_ sql: String, _ args: StatementArguments = []) throws -> Int {
@@ -57,11 +57,21 @@ final class LemmaSystemTests: XCTestCase {
         XCTAssertEqual(try count("SELECT COUNT(*) FROM nodes WHERE kind = 'lemma'"), 1)
     }
 
-    func testEnsureMergesVariantsIntoOneLemma() throws {
+    func testEnsureDoesNotInventEquivalenceFromSuffix() throws {
         let base = try ensure("battle")
         let variant = try ensure("battles")
-        XCTAssertEqual(base, variant)
-        XCTAssertEqual(try count("SELECT COUNT(*) FROM nodes WHERE kind = 'lemma'"), 1)
+        XCTAssertNotEqual(base, variant)
+        let physic = try ensure("physic")
+        let physics = try ensure("physics")
+        XCTAssertNotEqual(physic, physics)
+        XCTAssertEqual(try count("SELECT COUNT(*) FROM nodes WHERE kind = 'lemma'"), 4)
+    }
+
+    func testReadingFeedbackDoesNotCrossLiteralIdentities() throws {
+        try world.run(UserKnownSystem(), context: .batch(words: [("physics", true), ("physic", false)], source: "test"))
+        let mastery = try graph.knownLemmaMastery()
+        XCTAssertEqual(mastery["lemma:physics"], 2)
+        XCTAssertEqual(mastery["lemma:physic"], 1)
     }
 
     func testEnsureMergesPhoneticTailVariant() throws {

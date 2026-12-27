@@ -75,6 +75,39 @@ final class RegionRecorderTests: XCTestCase {
 
         let belief: MasteryBeliefComponent? = try world.registry.fetchComponents(
             for: "L1", table: "comp_mastery_belief")
-        XCTAssertNotNil(belief)
+        XCTAssertNil(belief, "Automatic article display is not knowledge evidence")
+        XCTAssertEqual(try count("SELECT COUNT(*) FROM comp_word_event"), 1)
+    }
+
+    func testRSSMarkRollsBackAllStateIfPosteriorWriteFails() throws {
+        try makeLemma("L1", "trade-off")
+        let region = RegionRef.rss(articleId: "A1", title: nil)
+        // Fault after explicit mastery and event have both been written, but before
+        // the transaction can commit. A partial write would break the projection.
+        try appDB.dbWriter.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER fail_belief BEFORE INSERT ON comp_mastery_belief
+                BEGIN SELECT RAISE(ABORT, 'test failure'); END
+                """)
+        }
+        XCTAssertThrowsError(try RegionRecorder(world: world).recordRSSMark(
+            lemmaId: "L1", known: true, region: region))
+        XCTAssertEqual(try count("SELECT COUNT(*) FROM comp_user_known"), 0)
+        XCTAssertEqual(try count("SELECT COUNT(*) FROM comp_word_event"), 0)
+        XCTAssertEqual(try count("SELECT COUNT(*) FROM comp_mastery_belief"), 0)
+    }
+
+    func testBestEffortRecorderStillRollsBackEventIfPosteriorFails() throws {
+        try makeLemma("L1", "trade-off")
+        try appDB.dbWriter.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER fail_belief BEFORE INSERT ON comp_mastery_belief
+                BEGIN SELECT RAISE(ABORT, 'test failure'); END
+                """)
+        }
+        RegionRecorder(world: world).record(
+            lemmaIds: ["L1"], region: .dictionary(), kind: .lookup, trust: 1)
+        XCTAssertEqual(try count("SELECT COUNT(*) FROM comp_word_event"), 0)
+        XCTAssertEqual(try count("SELECT COUNT(*) FROM comp_region"), 0)
     }
 }

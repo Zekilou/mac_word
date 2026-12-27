@@ -1,13 +1,23 @@
 import Foundation
 
-enum CSVImportError: Error, Sendable {
+enum CSVImportError: LocalizedError, Sendable {
     case emptyFile
     case unrecognizedFormat
+    case unterminatedQuote(row: Int)
     case readFailed(URL, String)
+
+    var errorDescription: String? {
+        switch self {
+        case .emptyFile: return "词库文件为空。"
+        case .unrecognizedFormat: return "无法识别 CSV 表头。"
+        case .unterminatedQuote(let row): return "第 \(row) 行开始的 CSV 记录引号未闭合；请修复后重新导入。"
+        case .readFailed(_, let detail): return "无法读取词库：\(detail)"
+        }
+    }
 }
 
 /// CSV / TSV 导入器：自动识别分隔符，按列名识别字段，输出 ImportBatch。
-/// 列识别优先级：lemma/headword/word > pos/词性 > front/正面 > back/背面 > tags。
+/// 列识别：lemma/headword/word、pos/词性、front/正面、back/背面（兼容 definition）及 tags。
 /// @ai: 不直接写库，只输出 ImportBatch 交给 ImportSystem。
 public struct CSVImporter: WordImporter {
     public init() {}
@@ -30,15 +40,12 @@ public struct CSVImporter: WordImporter {
         guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw CSVImportError.emptyFile
         }
-        let lines = content
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" })
-            .map(String.init)
-        guard let headerLine = lines.first, !headerLine.isEmpty else {
+        let records = try Self.logicalRecords(content)
+        guard let header = records.first, !header.raw.isEmpty else {
             throw CSVImportError.emptyFile
         }
-        let delimiter = Self.detectDelimiter(in: headerLine)
-        let headers = Self.parseLine(headerLine, delimiter: delimiter)
+        let delimiter = Self.detectDelimiter(in: header.raw)
+        let headers = Self.parseLine(header.raw, delimiter: delimiter)
         let cols = Self.mapColumns(headers)
         guard cols.hasAnyKnown else {
             throw CSVImportError.unrecognizedFormat
@@ -61,10 +68,11 @@ public struct CSVImporter: WordImporter {
             entityId: deckId, name: deckName, sourceKind: DeckSourceKind.csv.rawValue,
             sourcePath: url.path, importedAt: now)
 
-        let dataLines = Array(lines.dropFirst())
-        let total = max(dataLines.count, 1)
-        for (idx, line) in dataLines.enumerated() {
-            let rowIndex = idx + 2  // 1-based，含 header
+        let dataRecords = Array(records.dropFirst())
+        let total = max(dataRecords.count, 1)
+        for (idx, record) in dataRecords.enumerated() {
+            let line = record.raw
+            let rowIndex = record.line  // physical line where this logical record starts
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty {
                 failures.append(.init(
@@ -141,9 +149,50 @@ public struct CSVImporter: WordImporter {
         var hasAnyKnown: Bool { lemma != nil || pos != nil || front != nil || back != nil || tags != nil }
     }
 
+    /// Preserve embedded LF, CR, and CRLF inside quoted fields. Empty rows within
+    /// the input remain failures, while a normal terminating newline isn't a row.
+    private static func logicalRecords(_ text: String) throws -> [(raw: String, line: Int)] {
+        var chars = Array(text)
+        if chars.first == "\u{FEFF}" { chars.removeFirst() }
+        var records: [(raw: String, line: Int)] = []
+        var raw = ""
+        var quoted = false
+        var line = 1
+        var startLine = 1
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if ch == "\"" {
+                raw.append(ch)
+                if quoted, i + 1 < chars.count, chars[i + 1] == "\"" {
+                    raw.append(chars[i + 1])
+                    i += 2
+                    continue
+                }
+                quoted.toggle()
+            } else if ch == "\n" || ch == "\r" || ch == "\r\n" {
+                if quoted {
+                    raw.append(ch)
+                } else {
+                    records.append((raw, startLine))
+                    raw = ""
+                    startLine = line + 1
+                }
+                line += 1
+            } else {
+                raw.append(ch)
+            }
+            i += 1
+        }
+        guard !quoted else { throw CSVImportError.unterminatedQuote(row: startLine) }
+        if !raw.isEmpty { records.append((raw, startLine)) }
+        return records
+    }
+
     static func detectDelimiter(in line: String) -> Character {
+        // Quoted header content must not influence delimiter detection.
         let candidates: [(Character, Int)] = [",", "\t", ";"].map { ch in
-            (ch, line.reduce(0) { $1 == ch ? $0 + 1 : $0 })
+            (ch, parseLine(line, delimiter: ch).count - 1)
         }
         return candidates.max(by: { $0.1 < $1.1 })?.0 ?? ","
     }
@@ -176,6 +225,7 @@ public struct CSVImporter: WordImporter {
 
     private static func mapColumns(_ headers: [String]) -> ColumnMap {
         var lemma: Int? = nil, pos: Int? = nil, front: Int? = nil, back: Int? = nil, tags: Int? = nil
+        var definition: Int? = nil
         for (i, h) in headers.enumerated() {
             let key = h.lowercased().trimmingCharacters(in: .whitespaces)
             switch key {
@@ -187,12 +237,14 @@ public struct CSVImporter: WordImporter {
                 if front == nil { front = i }
             case "back", "背面":
                 if back == nil { back = i }
+            case "definition", "释义":
+                if definition == nil { definition = i }
             case "tags", "tag":
                 if tags == nil { tags = i }
             default: break
             }
         }
-        return ColumnMap(lemma: lemma, pos: pos, front: front, back: back, tags: tags)
+        return ColumnMap(lemma: lemma, pos: pos, front: front, back: back ?? definition, tags: tags)
     }
 
     /// 把任意字符串清理为安全的 id 片段：小写 + 非字母数字转连字符。

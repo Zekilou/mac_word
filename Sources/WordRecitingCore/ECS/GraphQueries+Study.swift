@@ -5,13 +5,6 @@ import Foundation
 /// @ai: 业务代码禁止手写 SQL，必须走 GraphQueries 的命名方法。
 extension GraphQueries {
 
-    /// 复习队列的「用户显式标记会」阈值：`mastery ≥ 该值` 不再进队列。
-    static let dueMasteryCutoff = 1.999
-    /// 复习队列的「模型高置信」阈值：`belief ≥ 该值` 不再进队列。
-    /// @ai: 比 `WordMarkState.knownThreshold`（0.85）更保守——队列只收「明确不会 / 不确定」的词。
-    ///      到期数（`studyStats.dueCount`）与队列（`dueCards`）必须共用这两个常量，禁止各写一份。
-    static let dueBeliefCutoff = 0.90
-
     /// 按 lemma 反查其卡片（Card 节点，instantiates 指向该 lemma）。
     /// 阅读区点击目标词评分时需要 cardId；未建卡返回 nil。
     public func cardForLemma(_ lemmaId: EntityID) throws -> CardListItem? {
@@ -53,57 +46,57 @@ extension GraphQueries {
         }
     }
 
-    /// 到期卡片队列（含从未学过的"新卡"）：按到期时间升序（最紧迫优先）。
-    /// **排除**「用户显式标记会（mastery ≥ 1.999）」或「模型高置信（belief ≥ beliefCutoff）」的词。
-    /// @ai: 概率主口径——模型认为已经会的词不再进队列；要复习需先改回不会。
-    /// 每张卡附带词面（text_a/text_b）与 lemmaId，供闪卡 UI 使用。
-    /// **行集与 `dueCount` / `queueDueDates` 严格一致**：三者共用 `dueQueueFrom` 的连接与谓词，
-    /// 禁止各写一份（历史 bug：dueCards 用 INNER JOIN、dueCount 用 LEFT JOIN，
-    /// CSV `front,back` 导入的卡片没有 instantiates 边 → UI 报「今日到期 N」但队列为空）。
+    /// Review is governed by the card's schedule, not BKT confidence or self-assessed
+    /// mastery. BKT estimates past acquisition evidence; it is not a time-dependent
+    /// retention model. Only a deliberate persisted suspension removes an enrolled card.
+    /// A lemma without any card remains outside this queue regardless of its knowledge state.
     public func dueCards(limit: Int = 100, now: Date = Date()) throws -> [CardListItem] {
-        try database.dbWriter.read { db in
-            // @ai: 复用 `wordCoreFromByCard` 的行锚点与列清单（唯一定义），
-            //      只追加到期队列的谓词。这样队列里的卡片同样带 band / rank / schedule，
-            //      背诵页与卡片浏览页的筛选口径一致。
-            //      注意：**不能**改用 `dueQueueFrom`——它用的是 lt/ct/uk/mb 别名，
-            //      与共享列清单的 t/k/b/f/ev 别名不兼容。
-            //      `dueCount` / `queueDueDates` 仍走 `dueQueueFrom`，两者行集一致（都是 LEFT JOIN）。
+        guard limit > 0 else { return [] }
+        return try database.dbWriter.read { db in
             let sql = """
             SELECT \(Self.wordCoreColumnsByCard)
             \(Self.wordCoreFromByCard)
-              AND (ss.due_at IS NULL OR ss.due_at <= ?)
-              AND (k.mastery IS NULL OR k.mastery < ?)
-              AND (b.belief IS NULL OR b.belief < ?)
-              AND COALESCE(t.text_a, ct.text_a) IS NOT NULL
-            -- 到期时间升序；同一时间用 card_id 兜底，保证队列顺序可复现（否则同 key 行序未定义）
-            ORDER BY COALESCE(ss.due_at, '1970-01-01') ASC, c.id ASC
+              \(Self.reviewEligibility)
+              \(Self.reviewDuePredicate)
+            ORDER BY
+                CASE
+                    WHEN ss.due_at IS NOT NULL AND
+                         (COALESCE(ss.queue, '') <> 'new' OR COALESCE(ss.reps, 0) > 0
+                          OR ss.last_reviewed_at IS NOT NULL) THEN 0
+                    WHEN COALESCE(ss.reps, 0) > 0 OR ss.last_reviewed_at IS NOT NULL
+                         OR ss.queue IN ('review', 'learning') THEN 1
+                    ELSE 2
+                END,
+                ss.due_at ASC, c.id ASC
             LIMIT ?
             """
-            let rows = try Row.fetchAll(
-                db, sql: sql,
-                arguments: [now, Self.dueMasteryCutoff, Self.dueBeliefCutoff, limit])
+            let rows = try Row.fetchAll(db, sql: sql, arguments: [now, limit])
             return rows.map { row in
                 CardListItem(cardId: row["card_id"], word: Self.makeWordCore(row))
             }
         }
     }
 
-    /// 到期队列的共享 FROM + 连接（三处查询唯一来源）。
-    /// @ai: 用 LEFT JOIN 而非 INNER JOIN，使「无 instantiates 边的卡片」（CSV front/back 导入）
-    ///      也能进队列——其词面直接取卡片自身的 comp_text。
-    ///      `dueCount` / `queueDueDates` / `dueCards` 必须共同使用本常量，
-    ///      否则又会出现「统计说 N 张到期、队列一张都不给」的口径分裂。
-    ///      额外加 `COALESCE(...text_a) IS NOT NULL` 保证只收有词面的卡（无词面无法出题）。
+    /// Shared eligibility: use the same aliases and lemma/card fallback as WordCore.
+    /// Avoid the global event aggregation in count and load-forecast queries.
     static let dueQueueFrom = """
     FROM nodes c
     LEFT JOIN edges inst_edge ON inst_edge.src_id = c.id AND inst_edge.rel_type = 'instantiates'
-    LEFT JOIN comp_text lt ON lt.entity_id = inst_edge.dst_id
+    LEFT JOIN nodes n ON n.id = COALESCE(inst_edge.dst_id, c.id)
+    LEFT JOIN comp_text t ON t.entity_id = n.id
     LEFT JOIN comp_text ct ON ct.entity_id = c.id
     LEFT JOIN comp_schedule_state ss ON ss.entity_id = c.id
-    LEFT JOIN comp_user_known uk ON uk.entity_id = COALESCE(inst_edge.dst_id, c.id)
-    LEFT JOIN comp_mastery_belief mb ON mb.entity_id = COALESCE(inst_edge.dst_id, c.id)
     WHERE c.kind = 'card'
     """
+
+    /// Imported Anki suspension is an actual pause, even when due_at is NULL.
+    /// Unknown/missing queue state is not a suspension; preserve legacy cards.
+    static let reviewEligibility = """
+    AND COALESCE(ss.queue, '') <> 'suspended'
+    AND NULLIF(TRIM(COALESCE(t.text_a, ct.text_a)), '') IS NOT NULL
+    """
+
+    static let reviewDuePredicate = "AND (ss.due_at IS NULL OR ss.due_at <= ?)"
 
     /// 弱词排行：按 AGAIN 比例降序返回复习过的词（跨词库）。
     public func weakLemmaDetails(limit: Int = 10, minReviews: Int = 1) throws -> [WeakLemmaStat] {
@@ -157,16 +150,14 @@ extension GraphQueries {
         try database.dbWriter.read { db in try self.allReviewRecords(db) }
     }
 
-    /// 复习队列内卡片的到期时间（nil = 新卡，视为立即到期），供负载预测。
-    /// @ai: 排除口径与 `dueCards` 完全一致（共用 `dueQueueFrom`，显式标记会 / 模型高置信不进队列）。
+    /// 复习队列内卡片的到期时间（nil = 未排期，视为立即可学习），供负载预测。
+    /// Includes future scheduled cards, excludes suspended cards and missing word surfaces.
     public func queueDueDates() throws -> [Date?] {
         try database.dbWriter.read { db in
             let rows = try Row.fetchAll(db, sql: """
             SELECT ss.due_at \(Self.dueQueueFrom)
-              AND (uk.mastery IS NULL OR uk.mastery < ?)
-              AND (mb.belief IS NULL OR mb.belief < ?)
-              AND COALESCE(lt.text_a, ct.text_a) IS NOT NULL
-            """, arguments: [Self.dueMasteryCutoff, Self.dueBeliefCutoff])
+              \(Self.reviewEligibility)
+            """)
             return rows.map { $0["due_at"] as Date? }
         }
     }
@@ -182,11 +173,9 @@ extension GraphQueries {
                 """) ?? 0
             let dueCount = try Int.fetchOne(db, sql: """
                 SELECT COUNT(*) \(Self.dueQueueFrom)
-                  AND (ss.due_at IS NULL OR ss.due_at <= ?)
-                  AND (uk.mastery IS NULL OR uk.mastery < ?)
-                  AND (mb.belief IS NULL OR mb.belief < ?)
-                  AND COALESCE(lt.text_a, ct.text_a) IS NOT NULL
-                """, arguments: [now, Self.dueMasteryCutoff, Self.dueBeliefCutoff]) ?? 0
+                  \(Self.reviewEligibility)
+                  \(Self.reviewDuePredicate)
+                """, arguments: [now]) ?? 0
             let todayStart = Calendar.current.startOfDay(for: now)
             let reviewedToday = try Int.fetchOne(db, sql: """
                 SELECT COUNT(*) FROM comp_review_event WHERE rated_at >= ?

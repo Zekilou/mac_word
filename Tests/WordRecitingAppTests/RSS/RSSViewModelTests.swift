@@ -218,6 +218,113 @@ final class RSSViewModelTests: XCTestCase {
         XCTAssertEqual(vm.markState(for: weather), .known, "已有会记录保持绿")
     }
 
+    func testReopeningSameArticleDoesNotCreateIndependentEvidence() throws {
+        let first = RSSItem(id: "one", title: "Trade-off", link: "",
+                            summary: "", content: "This trade-off matters.", pubDate: nil)
+        for _ in 0..<10 { vm.selectArticle(first) }
+        let id = try XCTUnwrap(world.graph.findLemmaId(byTextA: "trade-off"))
+        XCTAssertEqual(try world.graph.wordEventCountsByKind(lemmaId: id)["seen"], 1)
+        XCTAssertNil(try world.graph.masteryBelief(lemmaId: id))
+        let token = try XCTUnwrap(vm.words.first { $0.lemma == "trade-off" })
+        XCTAssertEqual(vm.markState(for: token), .seen)
+
+        let second = RSSItem(id: "two", title: "Another trade-off", link: "",
+                             summary: "", content: "There is a trade-off.", pubDate: nil)
+        vm.selectArticle(second)
+        XCTAssertEqual(try world.graph.wordEventCountsByKind(lemmaId: id)["seen"], 2)
+        XCTAssertNil(try world.graph.masteryBelief(lemmaId: id))
+
+        vm.setExtreme(token, known: true)
+        XCTAssertEqual(try world.graph.wordEventCountsByKind(lemmaId: id)["mark_known"], 1)
+        XCTAssertNotNil(try world.graph.masteryBelief(lemmaId: id))
+    }
+
+    func testStaleArticleCompletionCannotOverwriteOrRecordWrongContext() throws {
+        let first = RSSItem(id: "one", title: "One", link: "", summary: "",
+                            content: "First content.", pubDate: nil)
+        let second = RSSItem(id: "two", title: "Two", link: "", summary: "",
+                             content: "Second content.", pubDate: nil)
+        vm.selectArticle(first)
+        let staleID = vm.articleRequestID
+        vm.selectArticle(second)
+        let eventCount = try count("SELECT COUNT(*) FROM comp_word_event")
+        vm.finishArticleRequest(staleID, text: "Unrelated zebra.", fallback: "",
+                                failureMessage: "stale")
+        XCTAssertEqual(vm.selectedItem?.id, "two")
+        XCTAssertEqual(vm.articleText, "Second content.")
+        XCTAssertEqual(try count("SELECT COUNT(*) FROM comp_word_event"), eventCount)
+        XCTAssertNil(try world.graph.findLemmaId(byTextA: "zebra"))
+    }
+
+    func testCanonicalFeedIdentityKeepsReAddedSubscriptionStable() throws {
+        XCTAssertTrue(store.addCustom(title: "Feed A", urlString: "https://Example.test:443/news#fragment"))
+        XCTAssertFalse(store.addCustom(title: "Duplicate", urlString: "https://example.test/news"))
+        let first = try XCTUnwrap(store.custom.first)
+        vm.reloadSources()
+        vm.selectSource(first.id)
+        let item = RSSItem(id: "common-id", title: "A story", link: "", summary: "",
+                           content: "A trade-off.", pubDate: nil)
+        vm.selectArticle(item, fromSourceID: first.id)
+        let lemma = try XCTUnwrap(world.graph.findLemmaId(byTextA: "trade-off"))
+        XCTAssertEqual(try world.graph.wordEventCountsByKind(lemmaId: lemma)["seen"], 1)
+
+        // Remove/re-add has a different subscription UUID but not a new feed.
+        store.remove(first.id)
+        XCTAssertTrue(store.addCustom(title: "Feed again", urlString: "https://example.test/news"))
+        let second = try XCTUnwrap(store.custom.first)
+        XCTAssertNotEqual(first.id, second.id)
+        vm.reloadSources()
+        vm.selectSource(second.id)
+        vm.selectArticle(item, fromSourceID: second.id)
+        XCTAssertEqual(try world.graph.wordEventCountsByKind(lemmaId: lemma)["seen"], 1)
+        XCTAssertNil(try world.graph.masteryBelief(lemmaId: lemma))
+    }
+
+    func testSameGUIDAndBodyAcrossFeedsRejectOldMarkAndRow() throws {
+        let first = try XCTUnwrap(vm.sources.first)
+        let second = try XCTUnwrap(vm.sources.dropFirst().first)
+        let item = RSSItem(id: "common-id", title: "Shared title", link: "", summary: "",
+                           content: "A trade-off.", pubDate: nil)
+        vm.selectSource(first.id)
+        vm.selectArticle(item, fromSourceID: first.id)
+        let oldRequest = vm.articleRequestID
+        let token = try XCTUnwrap(vm.words.first { $0.lemma == "trade-off" })
+
+        vm.selectSource(second.id)
+        vm.selectArticle(item, fromSourceID: first.id) // a late first-feed row
+        XCTAssertNil(vm.selectedItem)
+        vm.selectArticle(item, fromSourceID: second.id)
+        let currentRequest = vm.articleRequestID
+        XCTAssertNotEqual(currentRequest, oldRequest)
+
+        XCTAssertThrowsError(try vm.recordReadingMark(token, known: true, requestID: oldRequest))
+        let lemma = try XCTUnwrap(world.graph.findLemmaId(byTextA: "trade-off"))
+        XCTAssertNil(try world.graph.masteryBelief(lemmaId: lemma))
+        let seen = try world.graph.wordEvents(lemmaId: lemma)
+        XCTAssertEqual(seen.count, 2)
+        XCTAssertEqual(Set(seen.map(\.regionId)).count, 2)
+
+        try vm.recordReadingMark(token, known: true, requestID: currentRequest)
+        XCTAssertEqual(try world.graph.wordEventCountsByKind(lemmaId: lemma)["mark_known"], 1)
+    }
+
+    func testFeedIdentityPreservesDifferentPathsQueriesAndSchemes() throws {
+        let item = RSSItem(id: "1", title: "Title", link: "", summary: "",
+                           content: "", pubDate: nil)
+        func region(_ url: String) throws -> RegionRef {
+            try XCTUnwrap(RSSArticleIdentity.region(feedURL: url, item: item))
+        }
+        XCTAssertEqual(try region("https://EXAMPLE.test:443/news#x").id,
+                       try region("https://example.test/news").id)
+        XCTAssertNotEqual(try region("https://example.test/news?lang=en").id,
+                          try region("https://example.test/news?lang=fr").id)
+        XCTAssertNotEqual(try region("https://example.test/news").id,
+                          try region("http://example.test/news").id)
+        XCTAssertNotEqual(try region("https://example.test/news").id,
+                          try region("https://example.test/other").id)
+        XCTAssertFalse(try region("https://example.test/news?token=private").id.contains("private"))
+    }
+
     // MARK: - 概率主口径
 
     func testMarkStateIsDrivenByBelief() throws {

@@ -71,15 +71,17 @@ final class UserKnownSystemTests: XCTestCase {
             words: [("abandon", false), ("battle", true), ("Battles", true)],
             source: "init"))
 
-        // 3 个词 → abandon + battle 两个 Lemma（Battles 归并到 battle）；
-        // comp_user_known 按 entity 唯一 → 也是 2 条（Battles 覆盖到 battle 上）
-        XCTAssertEqual(try count("SELECT COUNT(*) FROM nodes WHERE kind = 'lemma'"), 2)
-        XCTAssertEqual(try count("SELECT COUNT(*) FROM comp_user_known"), 2)
+        // 未验证的形态关系不合并学习记录；三个字面词面各自独立。
+        XCTAssertEqual(try count("SELECT COUNT(*) FROM nodes WHERE kind = 'lemma'"), 3)
+        XCTAssertEqual(try count("SELECT COUNT(*) FROM comp_user_known"), 3)
 
         let abandon = try XCTUnwrap(graph.findLemmaId(byTextA: "abandon"))
         let battle = try XCTUnwrap(graph.findLemmaId(byTextA: "battle"))
         XCTAssertEqual(try graph.lemmaMastery(lemmaId: abandon), 1.0)
         XCTAssertEqual(try graph.lemmaMastery(lemmaId: battle), 2.0)
+        let battles = try XCTUnwrap(graph.findLemmaId(byTextA: "battles"))
+        XCTAssertNotEqual(battle, battles)
+        XCTAssertEqual(try graph.lemmaMastery(lemmaId: battles), 2.0)
     }
 
     // MARK: - 出现过（markSeen）：mastery 不变、seen +1

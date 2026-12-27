@@ -52,10 +52,11 @@ struct StorageSettingsView: View {
     private var dataSection: some View {
         section("数据存储") {
             VStack(alignment: .leading, spacing: Space.m) {
-                infoRow("数据库位置", dataDirectory.path)
+                infoRow("数据库位置", dataDirectory?.path ?? "当前没有持久化数据库")
                 infoRow("数据库大小", sizeText(dbSize))
                 HStack(spacing: Space.m) {
-                    DButton("打开数据目录", rank: .secondary, icon: "folder") {
+                    DButton("打开数据目录", rank: .secondary, icon: "folder",
+                            disabled: dataDirectory == nil) {
                         openDataDirectory()
                     }
                     Spacer()
@@ -82,8 +83,8 @@ struct StorageSettingsView: View {
                     }
                     Spacer()
                 }
-                Text("备份生成完整的 .sqlite 快照，可直接替换数据目录里的 db.sqlite 还原。"
-                     + "词汇 CSV 含词形/释义/掌握度，可再导入回来。")
+                Text("SQLite 备份保留完整学习记录。恢复时先退出应用，将当前 db.sqlite、WAL/SHM 一并移至安全位置，再把快照复制为 db.sqlite；不要混用旧伴随文件。"
+                     + "词汇 CSV 用于交流词形和释义；重新导入会建立学习目标，不会恢复掌握度、复习进度或事件历史。")
                     .font(Type.micro)
                     .foregroundStyle(Ink.tertiary)
             }
@@ -140,7 +141,7 @@ struct StorageSettingsView: View {
     // MARK: - 动作
 
     private func refresh() {
-        dbSize = fileSize(dbURL) ?? 0
+        dbSize = world.database.fileURL.flatMap { fileSize($0) } ?? 0
         let models = store.discoveredModels()
         modelTotalBytes = models.reduce(0) { $0 + $1.fileSizeBytes }
         unusedModelCount = store.unusedModels(selectedPath: settings.localModelPath).count
@@ -172,13 +173,10 @@ struct StorageSettingsView: View {
 
     // MARK: - 工具
 
-    private var dataDirectory: URL {
-        (try? AppIdentity.ensureSupportDirectory())
-            ?? FileManager.default.temporaryDirectory
-                .appendingPathComponent(AppIdentity.supportDirName, isDirectory: true)
+    // Report the actual loaded store, not a guessed path or a newly created temporary directory.
+    private var dataDirectory: URL? {
+        world.database.fileURL?.deletingLastPathComponent()
     }
-
-    private var dbURL: URL { dataDirectory.appendingPathComponent("db.sqlite") }
 
     // MARK: - 备份 / 导出
 
@@ -207,6 +205,7 @@ struct StorageSettingsView: View {
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
+            try DataExporter.validateDestination(world: world, to: url)
             let csv = try DataExporter.exportVocabularyCSV(world: world)
             try csv.write(to: url, atomically: true, encoding: .utf8)
             statusMessage = "已导出词汇到 \(url.lastPathComponent)"
@@ -237,7 +236,8 @@ struct StorageSettingsView: View {
     }
 
     private func openDataDirectory() {
-        NSWorkspace.shared.open(dataDirectory)
+        guard let directory = dataDirectory else { return }
+        NSWorkspace.shared.open(directory)
     }
 
     // MARK: - 复用

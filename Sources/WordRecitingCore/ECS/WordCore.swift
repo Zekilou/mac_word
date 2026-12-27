@@ -116,12 +116,8 @@ public extension WordCore {
     /// 纯单词形式：剥离 "[音标]" / "(词性)" 尾巴，用于 UI 展示与匹配。
     /// @ai: 词面是匹配键（词频表按纯词形查），列表显示也不该带音标。
     public var plainText: String {
-        var end = text.startIndex
-        while end < text.endIndex, text[end].isLetter || text[end] == "-" || text[end] == "'" {
-            text.formIndex(after: &end)
-        }
-        let stripped = String(text[..<end]).trimmingCharacters(in: .whitespaces)
-        return stripped.isEmpty ? text : stripped
+        let cleaned = WordNormalizer.displaySurface(text)
+        return cleaned.isEmpty ? text : cleaned
     }
 
     /// 统一掌握度状态判定（概率优先，无概率回退显式标记）。

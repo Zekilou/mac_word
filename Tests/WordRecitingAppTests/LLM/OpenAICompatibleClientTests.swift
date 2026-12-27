@@ -154,6 +154,7 @@ final class OpenAICompatibleClientTests: XCTestCase {
         let disabledThinking = secondBody["thinking"] as? [String: String]
         XCTAssertEqual(disabledThinking?["type"], "disabled", "降级请求显式关闭思考（删参数不生效）")
         XCTAssertNil(secondBody["thinking_budget"])
+        XCTAssertEqual(secondBody["max_tokens"] as? Int, 600)
         XCTAssertEqual(secondBody["temperature"] as? Double, 0.7, "降级请求恢复 temperature")
     }
 
@@ -200,46 +201,54 @@ final class OpenAICompatibleClientTests: XCTestCase {
         XCTAssertEqual(secondBody["temperature"] as? Double, 0.7)
     }
 
-    /// 思考型流式：正文非空但被 max_tokens 截断（finish_reason=length，思考挤占正文空间）
-    /// → 也触发降级重试（关闭思考），拿到完整正文。
-    func testStreamThinkingTruncatedByLengthRetriesDisabled() async throws {
+    /// Once a preview was published, length must fail without retrying into the same callback.
+    func testStreamThinkingTruncatedAfterContentDoesNotRetry() async throws {
         var callCount = 0
-        var secondBody: [String: Any] = [:]
-        ProbeURLProtocol.handler = { request in
+        ProbeURLProtocol.handler = { _ in
             callCount += 1
-            let data = try XCTUnwrap(Self.bodyData(of: request))
-            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-            if callCount == 1 {
-                let sse = """
-                data: {"choices":[{"delta":{"reasoning_content":"long thinking consumes budget"}}]}
-
-                data: {"choices":[{"delta":{"content":"Short truncated body"}}]}
-
-                data: {"choices":[{"delta":{},"finish_reason":"length"}]}
-
-                data: [DONE]
-
-                """
-                return (Self.okResponse, Data(sse.utf8))
-            }
-            secondBody = body
             let sse = """
-            data: {"choices":[{"delta":{"content":"Full complete article body"}}]}
-
-            data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
-
+            data: {"choices":[{"delta":{"reasoning_content":"thinking"}}]}
+            data: {"choices":[{"delta":{"content":"Short truncated body"}}]}
+            data: {"choices":[{"delta":{},"finish_reason":"length"}]}
             data: [DONE]
 
             """
             return (Self.okResponse, Data(sse.utf8))
         }
-        let client = makeClient(isThinking: true)
-        let text = try await client.stream(prompt: "hi", maxTokens: 600, temperature: 0.7) { _ in }
+        let tokens = TokenBox()
+        do {
+            _ = try await makeClient(isThinking: true).stream(
+                prompt: "hi", maxTokens: 600, temperature: 0.7) { tokens.values.append($0) }
+            XCTFail("partial stream must not be returned as success")
+        } catch LLMClientError.incompleteResponse(let reason) {
+            XCTAssertEqual(reason, "length")
+        }
+        XCTAssertEqual(callCount, 1)
+        XCTAssertEqual(tokens.values, ["Short truncated body"])
+    }
 
-        XCTAssertEqual(text, "Full complete article body")
-        XCTAssertEqual(callCount, 2, "被 length 截断也应降级重试")
-        let disabledThinking = secondBody["thinking"] as? [String: String]
-        XCTAssertEqual(disabledThinking?["type"], "disabled")
+    func testUnexpectedEOFAndOrdinaryLengthAreRejected() throws {
+        var eof = ChatSSEState()
+        _ = try eof.consume(#"data: {"choices":[{"delta":{"content":"partial"}}]}"#)
+        XCTAssertThrowsError(try eof.result())
+        var length = ChatSSEState()
+        _ = try length.consume(#"data: {"choices":[{"delta":{"content":"partial"},"finish_reason":"length"}]}"#)
+        XCTAssertThrowsError(try length.result())
+    }
+
+    func testSSEStopWithContentAndReasoningSameDelta() throws {
+        var state = ChatSSEState()
+        let content = try state.consume(#"data: {"choices":[{"delta":{"content":"visible","reasoning_content":"private"},"finish_reason":"stop"}]}"#)
+        XCTAssertEqual(content, "visible")
+        XCTAssertTrue(state.ended)
+        XCTAssertEqual(try state.result(), "visible")
+    }
+
+    func testSSEErrorEventCannotCommitPartial() throws {
+        var state = ChatSSEState()
+        _ = try state.consume(#"data: {"choices":[{"delta":{"content":"partial"}}]}"#)
+        XCTAssertThrowsError(try state.consume(#"data: {"error":{"message":"provider failure"}}"#))
+        XCTAssertThrowsError(try state.result())
     }
 
     /// 思考型 complete：正文非空但 finish_reason=length（思考挤占）→ 降级重试拿完整正文。
