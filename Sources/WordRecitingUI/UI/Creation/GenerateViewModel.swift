@@ -415,13 +415,9 @@ final class GenerateViewModel {
 
     /// 解析最终目标词列表：勾选集合 ∪ 手动输入。
     func resolveTargets() throws -> [EntityID] {
-        var ids = Array(pickedLemmaIds)
+        var ids = pickedLemmaIds.sorted()
         let manual = RewriteViewModel.parseTargets(targetsText)
-        for m in manual {
-            if let id = try world.graph.findLemmaId(byTextA: m.lowercased()) {
-                ids.append(id)
-            }
-        }
+        ids.append(contentsOf: try ManualTargetResolver.resolve(manual, in: world))
         // 保序去重
         var seen = Set<EntityID>()
         var result: [EntityID] = []
