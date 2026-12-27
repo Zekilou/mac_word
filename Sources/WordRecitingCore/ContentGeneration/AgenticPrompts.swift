@@ -101,15 +101,29 @@ public enum AgenticPrompts {
         """
     }
 
-    /// 解析验证输出：首个词明确为 "no" → false；其余（含 "not sure" 等无法识别）→ true（存在性已由规则把关，不过度拒绝）。
-    static func parseVerification(_ raw: String?) -> Bool {
-        guard let raw else { return true }
+    enum VerificationDecision {
+        case accepted, rejected, unavailable
+    }
+
+    /// 只把明确的 Yes 当成通过；No 与无明确结果分别处理。
+    /// 轻量档可显式不验证，标准/严格档不能将接口故障误当语义保真。
+    static func verificationDecision(_ raw: String?) -> VerificationDecision {
+        guard let raw else { return .unavailable }
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        // 取首个词（剥掉尾部标点）；"not sure" 之类以 no 开头但并非否定回答，默认通过
         let firstWord = lower.split(whereSeparator: {
-            $0.isWhitespace || $0 == "," || $0 == "." || $0 == ":" || $0 == ";" || $0 == "!" || $0 == "?"
+            $0.isWhitespace || $0 == "," || $0 == "." || $0 == ":" || $0 == ";" ||
+            $0 == "!" || $0 == "?" || $0 == "\"" || $0 == "'" || $0 == "`" || $0 == "*"
         }).first ?? ""
-        return firstWord != "no"
+        switch firstWord {
+        case "yes": return .accepted
+        case "no": return .rejected
+        default: return .unavailable
+        }
+    }
+
+    static func parseVerification(_ raw: String?) -> Bool {
+        if case .accepted = verificationDecision(raw) { return true }
+        return false
     }
 
     // MARK: - 局部衔接润色
