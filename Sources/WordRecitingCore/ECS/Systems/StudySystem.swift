@@ -8,7 +8,7 @@ import Foundation
 public struct StudySystem: System {
     public init() {}
 
-    public static let requiresAll: [ComponentID] = [.scheduleState]
+    public static let requiresAll: [ComponentID] = []
     public typealias Context = StudyOp
 
     /// 单次评分操作。
@@ -18,13 +18,16 @@ public struct StudySystem: System {
         public let reviewedAt: Date
         /// 排期策略（由 StudyViewModel 从设置读入——System 不碰 UI/设置）。
         public var policyID: SchedulerID
+        /// Stable identifier supplied by a higher-level atomic study action.
+        public let operationID: UUID
 
         public init(cardId: EntityID, rating: Rating, reviewedAt: Date,
-                    policyID: SchedulerID = .sm2) {
+                    policyID: SchedulerID = .sm2, operationID: UUID = UUID()) {
             self.cardId = cardId
             self.rating = rating
             self.reviewedAt = reviewedAt
             self.policyID = policyID
+            self.operationID = operationID
         }
     }
 
@@ -63,7 +66,7 @@ public struct StudySystem: System {
         let previousInterval = old.intervalDays ?? 0
 
         // 3. 写 review_event（节点 + 组件 + produces 边）
-        let eventId = "review-\(UUID().uuidString)"
+        let eventId = "review-\(context.operationID.uuidString)"
         try world.registry.insertNode(db, id: eventId, kind: .event, createdAt: now)
         // @ai: `elapsedDays` 语义是「距上次复习的真实天数」（遗忘曲线的横轴）。
         //      旧实现写的是 `previousInterval`（**计划**间隔）→ 与 lastIvl 完全重复，

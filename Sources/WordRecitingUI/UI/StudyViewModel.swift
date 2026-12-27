@@ -53,6 +53,8 @@ final class StudyViewModel {
     /// @ai: 必须绑定卡片身份——只用一个 `Rating?` 判定「刚评过」会连带锁死下一张卡
     ///      （换卡后 lastRating 仍在，canRate 恒 false，表现为「评分一次后就点不动了」）。
     private(set) var lastRatedCardId: EntityID?
+    private var lastAction: StudyAction?
+    private var pendingAction: StudyAction?
 
     init(world: World, settings: AppSettings = .shared) {
         self.world = world
@@ -82,6 +84,11 @@ final class StudyViewModel {
     var hasRatedCurrent: Bool {
         guard let card = currentCard else { return false }
         return lastRatedCardId == card.cardId && lastRating != nil
+    }
+
+    var canUndoRating: Bool {
+        guard let action = lastAction, cursor > 0 else { return false }
+        return queue[cursor - 1].cardId == action.cardId
     }
 
     /// 能否评分：**必须已翻到背面**（正面还没看释义，评分等于盲猜），且当前卡尚未评分。
@@ -118,6 +125,8 @@ final class StudyViewModel {
             isFront = true
             lastRating = nil
             lastRatedCardId = nil
+            lastAction = nil
+            pendingAction = nil
             errorMessage = nil
             refreshCurrentProfile()
         } catch {
@@ -126,6 +135,8 @@ final class StudyViewModel {
             cursor = 0
             lastRating = nil
             lastRatedCardId = nil
+            lastAction = nil
+            pendingAction = nil
             refreshCurrentProfile()
             errorMessage = "\(error)"
         }
@@ -143,30 +154,42 @@ final class StudyViewModel {
     /// @ai: 前置条件不满足（未翻面 / 已评过）时**静默返回**——不是错误，不需要错误条。
     func rate(_ rating: Rating) {
         guard canRate, let card = currentCard else { return }
+        let action: StudyAction
+        if let pendingAction, pendingAction.cardId == card.cardId,
+           pendingAction.rating == rating, pendingAction.policyID == settings.schedulerID {
+            action = pendingAction
+        } else {
+            action = StudyAction(cardId: card.cardId, rating: rating,
+                                 policyID: settings.schedulerID)
+        }
+        pendingAction = action
         do {
-            try world.run(StudySystem(), context: StudySystem.StudyOp(
-                cardId: card.cardId, rating: rating, reviewedAt: Date(),
-                // 设置页选的调度算法必须真的用上（旧实现这里恒为默认 SM-2）。
-                policyID: settings.schedulerID))
-            // 主动做题 → 高可信词事件
-            RegionRecorder(world: world).record(
-                lemmaIds: [card.lemmaId],
-                region: .study(cardId: card.cardId),
-                kind: rating.rawValue >= Rating.good.rawValue ? .quizCorrect : .quizWrong)
-
-            lastRating = rating
-            lastRatedCardId = card.cardId
-            // @ai: 换卡前先按「已评」落账，再推进游标——顺序反了，如果 rating 被
-            //      `.good` 的 again 逻辑触发异常回滚，界面与数据库会各说各话。
-            ratedCardIds.insert(card.cardId)
-            cursor += 1
-            isFront = true
-            refreshCurrentProfile()
-            stats = try world.graph.studyStats()
+            try world.run(StudyActionSystem(), context: .rate(action))
         } catch {
-            lastRating = nil
-            lastRatedCardId = nil
-            errorMessage = "保存评分失败：\(error)"
+            errorMessage = "保存评分失败：\(error.localizedDescription)"
+            return
+        }
+
+        // The complete command committed. A read failure must not be reported as
+        // a failed write or permit another score for the same card.
+        pendingAction = nil
+        lastAction = action
+        lastRating = rating
+        lastRatedCardId = card.cardId
+        ratedCardIds.insert(card.cardId)
+        cursor += 1
+        isFront = true
+        refreshCurrentProfile()
+        refreshStatsAfterCommit()
+    }
+
+    private func refreshStatsAfterCommit() {
+        do {
+            stats = try world.graph.studyStats()
+            errorMessage = nil
+        } catch {
+            stats = nil
+            errorMessage = "评分变更已保存，但统计刷新失败：\(error.localizedDescription)"
         }
     }
 
@@ -179,23 +202,29 @@ final class StudyViewModel {
         isFront = true
         lastRating = nil
         lastRatedCardId = nil
+        lastAction = nil
+        pendingAction = nil
         refreshCurrentProfile()
     }
 
-    /// 撤销刚刚的评分：回到上一张卡。
-    /// @ai: 只撤销**本次会话最后一张**，且要求调度状态是我们刚写的那份。
-    ///      真正的回滚（删 review_event + 还原 schedule_state）未实现；
-    ///      这里只把卡片放回队列、不谎称已还原数据库（因此会同时移出 ratedCardIds，
-    ///      允许用户重评——重评会再写一条 review_event，这是已知取舍）。
+    /// 撤销最后一次评分；数据库完整回撤后才回到对应卡片。
     func undoLastRating() {
-        guard lastRatedCardId != nil, cursor > 0 else { return }
+        guard canUndoRating, let action = lastAction else { return }
+        do {
+            try world.run(StudyActionSystem(), context: .undo(actionID: action.id, at: Date()))
+        } catch {
+            errorMessage = "撤销评分失败：\(error.localizedDescription)"
+            return
+        }
         cursor -= 1
-        ratedCardIds.remove(lastRatedCardId ?? "")
+        ratedCardIds.remove(action.cardId)
         lastRating = nil
         lastRatedCardId = nil
-        // 放回当前卡时停在释义面：用户刚看到的就是这一面，再接一次「翻开」很突兀。
+        lastAction = nil
+        pendingAction = nil
         isFront = false
         refreshCurrentProfile()
+        refreshStatsAfterCommit()
     }
 
     // MARK: - 当前卡画像
