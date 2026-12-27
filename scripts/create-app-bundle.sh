@@ -21,10 +21,13 @@ HELP
     esac
 done
 
-# ---- 身份常量（与 Sources/WordRecitingApp/App/AppIdentity.swift 保持同步）----
+# ---- 身份常量（与 Sources/WordRecitingCore/AppIdentity.swift 保持同步）----
 # SPM 内部产品/模块名 = WordRecitingApp（改了会牵 Package.resolved / Bundle.module）
 # 用户可见品牌名 = wordincontxt
 SPM_PRODUCT="WordRecitingApp"
+# 资源目前属于 Core target；SwiftPM bundle 名称由 package + target 决定。
+SPM_RESOURCE_TARGET="WordRecitingCore"
+RES_BUNDLE_NAME="${SPM_PRODUCT}_${SPM_RESOURCE_TARGET}.bundle"
 APP_NAME="wordincontxt"
 APP_DISPLAY="wordincontxt"
 VER_SHORT="1.0.1"
@@ -40,7 +43,7 @@ APP_BUNDLE="$OUTPUT_DIR/$APP_NAME.app"
 
 # 输入文件路径（都用 SPM 原始产物名）
 BIN_IN="$BUILD_DIR/$SPM_PRODUCT"
-RES_BUNDLE="$BUILD_DIR/${SPM_PRODUCT}_${SPM_PRODUCT}.bundle"
+RES_BUNDLE="$BUILD_DIR/$RES_BUNDLE_NAME"
 GRDB_BUNDLE="$BUILD_DIR/GRDB_GRDB.bundle"
 FRAMEWORK="$BUILD_DIR/llama.framework"
 
@@ -90,15 +93,24 @@ APP_BIN="$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP_BIN" 2>/dev/null \
     || warn "  @executable_path/../Frameworks 已存在，跳过"
 
-# 清理 Xcode 工具链 rpath
-otool -l "$APP_BIN" | grep -A2 "LC_RPATH" | grep "Xcode.app" \
-  | while IFS= read -r line; do
-        rpath="$(echo "$line" | sed -E 's/^[[:space:]]*path[[:space:]]+//' \
-                              | sed -E 's/[[:space:]]*\(offset[[:space:]][0-9]+\)[[:space:]]*$//')"
-        if install_name_tool -delete_rpath "$rpath" "$APP_BIN" 2>/dev/null; then
-            ok "  移除 Xcode RPATH: $rpath"
-        fi
-    done
+# 清理 Xcode 工具链 rpath。无 Xcode RPATH 也是正常情形（grep 无匹配在 pipefail 下会中止）。
+# otool 的真实执行失败仍显式终止；awk 可以合法返回空列表，也保留路径中的空格。
+RPATH_DUMP="$(otool -l "$APP_BIN")"
+while IFS= read -r rpath; do
+    [[ -n "$rpath" ]] || continue
+    if install_name_tool -delete_rpath "$rpath" "$APP_BIN" 2>/dev/null; then
+        ok "  移除 Xcode RPATH: $rpath"
+    fi
+done < <(printf '%s\n' "$RPATH_DUMP" | awk '
+    $1 == "cmd" && $2 == "LC_RPATH" { nextPath = 1; next }
+    nextPath && $1 == "path" {
+        nextPath = 0
+        sub(/^[[:space:]]*path[[:space:]]+/, "")
+        sub(/[[:space:]]*\(offset [0-9]+\)[[:space:]]*$/, "")
+        if (index($0, "Xcode.app") > 0) print
+    }
+    $1 == "cmd" { nextPath = 0 }
+')
 ok "  RPATH 校正完成"
 
 # ========= Step 6: Info.plist =========
@@ -159,7 +171,7 @@ check "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 check "$APP_BUNDLE/Contents/Frameworks/llama.framework/Versions/A/llama"
 # @ai: SPM 资源 bundle 的实际布局是 <bundle>/Contents/Resources/<file>。
 #      脚本旧版本漏了 Contents/Resources 这一层 → 资源其实已就位却报「缺」并中止打包。
-RES_BUNDLE_DIR="$APP_BUNDLE/Contents/Resources/${SPM_PRODUCT}_${SPM_PRODUCT}.bundle/Contents/Resources"
+RES_BUNDLE_DIR="$APP_BUNDLE/Contents/Resources/$RES_BUNDLE_NAME/Contents/Resources"
 check "$RES_BUNDLE_DIR/word_families.json"
 check "$APP_BUNDLE/Contents/Resources/GRDB_GRDB.bundle/Contents/Resources/PrivacyInfo.xcprivacy"
 # glove50d.bin 为本地生成产物（不入库），缺失时 GloVeEmbeddingProvider 优雅降级 → 仅告警
