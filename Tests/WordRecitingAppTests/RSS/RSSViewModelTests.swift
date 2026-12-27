@@ -218,6 +218,44 @@ final class RSSViewModelTests: XCTestCase {
         XCTAssertEqual(vm.markState(for: weather), .known, "已有会记录保持绿")
     }
 
+    func testReopeningSameArticleDoesNotCreateIndependentEvidence() throws {
+        let first = RSSItem(id: "one", title: "Trade-off", link: "",
+                            summary: "", content: "This trade-off matters.", pubDate: nil)
+        for _ in 0..<10 { vm.selectArticle(first) }
+        let id = try XCTUnwrap(world.graph.findLemmaId(byTextA: "trade-off"))
+        XCTAssertEqual(try world.graph.wordEventCountsByKind(lemmaId: id)["seen"], 1)
+        XCTAssertNil(try world.graph.masteryBelief(lemmaId: id))
+        let token = try XCTUnwrap(vm.words.first { $0.lemma == "trade-off" })
+        XCTAssertEqual(vm.markState(for: token), .seen)
+
+        let second = RSSItem(id: "two", title: "Another trade-off", link: "",
+                             summary: "", content: "There is a trade-off.", pubDate: nil)
+        vm.selectArticle(second)
+        XCTAssertEqual(try world.graph.wordEventCountsByKind(lemmaId: id)["seen"], 2)
+        XCTAssertNil(try world.graph.masteryBelief(lemmaId: id))
+
+        vm.setExtreme(token, known: true)
+        XCTAssertEqual(try world.graph.wordEventCountsByKind(lemmaId: id)["mark_known"], 1)
+        XCTAssertNotNil(try world.graph.masteryBelief(lemmaId: id))
+    }
+
+    func testStaleArticleCompletionCannotOverwriteOrRecordWrongContext() throws {
+        let first = RSSItem(id: "one", title: "One", link: "", summary: "",
+                            content: "First content.", pubDate: nil)
+        let second = RSSItem(id: "two", title: "Two", link: "", summary: "",
+                             content: "Second content.", pubDate: nil)
+        vm.selectArticle(first)
+        let staleID = vm.articleRequestID
+        vm.selectArticle(second)
+        let eventCount = try count("SELECT COUNT(*) FROM comp_word_event")
+        vm.finishArticleRequest(staleID, text: "Unrelated zebra.", fallback: "",
+                                failureMessage: "stale")
+        XCTAssertEqual(vm.selectedItem?.id, "two")
+        XCTAssertEqual(vm.articleText, "Second content.")
+        XCTAssertEqual(try count("SELECT COUNT(*) FROM comp_word_event"), eventCount)
+        XCTAssertNil(try world.graph.findLemmaId(byTextA: "zebra"))
+    }
+
     // MARK: - 概率主口径
 
     func testMarkStateIsDrivenByBelief() throws {

@@ -1,7 +1,9 @@
 import Foundation
+import GRDB
 
-/// 统一的事件记录入口：所有接入点都走这里。
-/// @ai: 事件流是辅助数据——记录失败不得打断主流程（词汇状态已写成功）。
+/// Event + derived posterior are one transaction. Existing best-effort entry
+/// points remain source-compatible; user-initiated RSS updates use throwing
+/// operations so the explicit state, evidence and posterior succeed or fail together.
 public struct RegionRecorder: Sendable {
     public let world: World
 
@@ -9,24 +11,90 @@ public struct RegionRecorder: Sendable {
         self.world = world
     }
 
-    /// 仅登记 region（进入页面时调用）。
+    /// 登记显示上下文（不影响掌握度）。
     public func ensure(_ region: RegionRef) {
         try? world.run(RegionSystem(), context: .ensure(region))
     }
 
-    /// 按 lemma id 记录事件，并重算这些词的 BKT 后验。
     public func record(lemmaIds: [EntityID], region: RegionRef, kind: WordEventKind,
                 trust: Double? = nil, detail: String? = nil) {
         guard !lemmaIds.isEmpty else { return }
-        try? world.run(RegionSystem(), context: .record(
+        try? world.run(RegionEvidenceSystem(), context: .record(
             lemmaIds: lemmaIds, region: region, kind: kind, trust: trust, detail: detail))
-        try? world.run(MasterySystem(), context: .recompute(lemmaIds: lemmaIds))
     }
 
-    /// 按词面记录事件：解析不到的词静默跳过。
     public func record(surfaces: [String], region: RegionRef, kind: WordEventKind,
                 trust: Double? = nil, detail: String? = nil) {
-        let ids = surfaces.compactMap { try? world.graph.findLemmaId(byTextA: $0) }
-        record(lemmaIds: ids, region: region, kind: kind, trust: trust, detail: detail)
+        guard !surfaces.isEmpty else { return }
+        try? world.run(RegionEvidenceSystem(), context: .recordSurfaces(
+            surfaces: surfaces, region: region, kind: kind, trust: trust, detail: detail))
+    }
+
+    /// One passive observation per (article, lemma). Reopening the same article
+    /// is not another verified exposure, and never produces learning evidence.
+    public func recordRSSSeen(surfaces: [String], region: RegionRef) throws {
+        guard !surfaces.isEmpty else { return }
+        try world.run(RegionEvidenceSystem(), context: .rssSeen(surfaces: surfaces, region: region))
+    }
+
+    /// RSS explicit mastery, high-trust event and posterior commit atomically.
+    public func recordRSSMark(lemmaId: EntityID, known: Bool, region: RegionRef) throws {
+        try world.run(RegionEvidenceSystem(), context: .rssMark(
+            lemmaId: lemmaId, known: known, region: region))
+    }
+}
+
+private struct RegionEvidenceSystem: System {
+    static let requiresAll: [ComponentID] = []
+
+    enum Context: Sendable {
+        case record(lemmaIds: [EntityID], region: RegionRef, kind: WordEventKind,
+                    trust: Double?, detail: String?)
+        case recordSurfaces(surfaces: [String], region: RegionRef, kind: WordEventKind,
+                            trust: Double?, detail: String?)
+        case rssSeen(surfaces: [String], region: RegionRef)
+        case rssMark(lemmaId: EntityID, known: Bool, region: RegionRef)
+    }
+
+    func execute(world: World, db: Database, entities: [EntityID], context: Context) throws {
+        switch context {
+        case .record(let ids, let region, let kind, let trust, let detail):
+            try record(world: world, db: db, ids: ids, region: region,
+                       kind: kind, trust: trust, detail: detail)
+        case .recordSurfaces(let surfaces, let region, let kind, let trust, let detail):
+            let ids = try surfaces.compactMap { try world.graph.findLemmaId(db, byTextA: $0) }
+            try record(world: world, db: db, ids: ids, region: region,
+                       kind: kind, trust: trust, detail: detail)
+        case .rssSeen(let surfaces, let region):
+            let knownSystem = UserKnownSystem()
+            var seen = try world.graph.seenLemmaIds(db, regionId: region.id)
+            var newlySeen: [EntityID] = []
+            for surface in surfaces {
+                guard let id = try LemmaSystem.findOrCreateLemma(
+                    world: world, db: db,
+                    input: LemmaInput(textA: surface, source: "rss")) else { continue }
+                guard seen.insert(id).inserted else { continue }
+                try knownSystem.recordSeen(world: world, db: db, lemmaId: id, source: "rss")
+                newlySeen.append(id)
+            }
+            try record(world: world, db: db, ids: newlySeen, region: region,
+                       kind: .seen, trust: 0, detail: nil)
+        case .rssMark(let id, let known, let region):
+            let op: UserKnownOp = known
+                ? .markKnown(lemmaId: id, source: "rss")
+                : .markUnknown(lemmaId: id, source: "rss")
+            try UserKnownSystem().execute(world: world, db: db, entities: [], context: op)
+            try record(world: world, db: db, ids: [id], region: region,
+                       kind: known ? .markKnown : .markUnknown, trust: 1, detail: nil)
+        }
+    }
+
+    private func record(world: World, db: Database, ids: [EntityID], region: RegionRef,
+                        kind: WordEventKind, trust: Double?, detail: String?) throws {
+        guard !ids.isEmpty else { return }
+        try RegionSystem().execute(world: world, db: db, entities: [], context: .record(
+            lemmaIds: ids, region: region, kind: kind, trust: trust, detail: detail))
+        try MasterySystem().execute(world: world, db: db, entities: [], context: .recompute(
+            lemmaIds: ids))
     }
 }

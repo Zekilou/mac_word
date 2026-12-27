@@ -73,6 +73,15 @@ extension GraphQueries {
         }
     }
 
+    /// IDs already exposed by this exact article; used within the same write
+    /// transaction as RSS exposure recording to keep reopening idempotent.
+    func seenLemmaIds(_ db: Database, regionId: EntityID) throws -> Set<EntityID> {
+        Set(try String.fetchAll(db, sql: """
+            SELECT DISTINCT lemma_id FROM comp_word_event
+            WHERE region_id = ? AND event_kind = ?
+            """, arguments: [regionId, WordEventKind.seen.rawValue]))
+    }
+
     /// 某 Lemma 的事件总数。
     func wordEventCount(lemmaId: EntityID) throws -> Int {
         try database.dbWriter.read { db in

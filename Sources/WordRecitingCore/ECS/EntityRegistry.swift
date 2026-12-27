@@ -124,6 +124,12 @@ public final class EntityRegistry: @unchecked Sendable {
         try component.save(db)
     }
 
+    /// Delete only a derived component, not its entity or any event/edge history.
+    func deleteComponent(_ db: Database, entityId: EntityID, component: ComponentID) throws {
+        guard let table = Self.tableNameMap[component] else { return }
+        try db.execute(sql: "DELETE FROM \(table) WHERE entity_id = ?", arguments: [entityId])
+    }
+
     /// 从指定 comp_* 表按 entity_id 查一行。
     func fetchComponents<T: FetchableRecord>(
         _ db: Database, for entityId: EntityID, table: String
