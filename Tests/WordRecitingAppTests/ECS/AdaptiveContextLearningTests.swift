@@ -198,4 +198,104 @@ final class AdaptiveContextLearningTests: XCTestCase {
         XCTAssertEqual(try ContextRecall.respond(to: prompt, with: .answer("resilient"),
                                                   world: world, now: later).outcome, .exactMatch)
     }
+    func testRevealOrUnverifiedBlocksFreshSameLemmaFromSecondArticle() throws {
+        for response in [ContextRecallResponse.reveal, .answer("strong")] {
+            let world = try world()
+            let (id, first, later) = try seedPreviousMark(world)
+            let second = try saveArticle("The resilient crew repaired their boat.",
+                                         word: "resilient", id: id, world: world)
+            try RegionRecorder(world: world).recordReadingMark(
+                surface: "resilient", lemmaId: id, known: false,
+                region: .generate(articleId: second, title: nil))
+            let prompt = try XCTUnwrap(ContextRecall.nextPrompt(world: world, now: later))
+            let before = try world.graph.wordEventCount(lemmaId: id)
+            let terminal = try ContextRecall.respond(to: prompt, with: response, world: world, now: later)
+            XCTAssertNotEqual(terminal.outcome, .exactMatch)
+            XCTAssertNil(try ContextRecall.nextPrompt(world: world, now: later.addingTimeInterval(1)))
+            XCTAssertEqual(try world.graph.wordEventCount(lemmaId: id), before)
+            let cooled = later.addingTimeInterval(ContextRecall.sameLemmaCooldown + 1)
+            let other = try XCTUnwrap(ContextRecall.nextPrompt(world: world, now: cooled))
+            XCTAssertEqual(other.articleID, prompt.articleID == first ? second : first)
+            XCTAssertEqual(try ContextRecall.respond(to: other, with: .answer("resilient"),
+                                                     world: world, now: cooled).outcome, .exactMatch)
+        }
+    }
+
+    func testStrictAnswerComparatorPreservesAnnotationsAndCanonicalUnicodeWhitespace() throws {
+        XCTAssertNotEqual(ContextRecall.canonicalAnswer("physics[garbage]"), ContextRecall.canonicalAnswer("physics"))
+        XCTAssertNotEqual(ContextRecall.canonicalAnswer("physics (n.)"), ContextRecall.canonicalAnswer("physics"))
+        XCTAssertEqual(ContextRecall.canonicalAnswer("  TAKE \n UP "), ContextRecall.canonicalAnswer("take up"))
+        XCTAssertEqual(ContextRecall.canonicalAnswer("ÉCOLE"), ContextRecall.canonicalAnswer("e\u{301}cole"))
+        XCTAssertNil(ContextRecall.maskedSentence(body: "We take up and take   up the task.",
+            start: 3, end: 10, surface: "take up"))
+        let world = try world()
+        let (id, _, later) = try seedPreviousMark(world)
+        let prompt = try XCTUnwrap(ContextRecall.nextPrompt(world: world, now: later))
+        let before = try world.graph.wordEventCount(lemmaId: id)
+        XCTAssertEqual(try ContextRecall.respond(to: prompt, with: .answer("resilient [garbage]"),
+                                                  world: world, now: later).outcome, .notVerified)
+        XCTAssertEqual(try world.graph.wordEventCount(lemmaId: id), before)
+    }
+
+    func testLegacyResultWithoutIdentityDecodesAndConservativelyBlocksRevealCooldown() throws {
+        struct OldResult: Codable {
+            let outcome: ContextRecallResult.Outcome
+            let answer: String?
+            let recordedAt: Date
+        }
+        let world = try world()
+        let (_, _, later) = try seedPreviousMark(world)
+        let old = OldResult(outcome: .revealed, answer: "resilient", recordedAt: later)
+        try world.registry.insertNode(id: "context-recall-legacy", kind: .event, createdAt: later)
+        try world.registry.upsertComponent(CustomDataComponent(
+            entityId: "context-recall-legacy",
+            payloadJson: String(decoding: try JSONEncoder().encode(old), as: UTF8.self)))
+        let decoded = try JSONDecoder().decode(ContextRecallResult.self, from: JSONEncoder().encode(old))
+        XCTAssertNil(decoded.lemmaId)
+        XCTAssertNil(decoded.articleID)
+        XCTAssertNil(try ContextRecall.nextPrompt(world: world, now: later))
+        XCTAssertNotNil(try ContextRecall.nextPrompt(
+            world: world, now: later.addingTimeInterval(ContextRecall.sameLemmaCooldown + 1)))
+    }
+
+    func testDismissalAfterSelectionChangedRemainsNeutralAndTerminal() throws {
+        let world = try world()
+        let (id, article, later) = try seedPreviousMark(world)
+        let prompt = try XCTUnwrap(ContextRecall.nextPrompt(world: world, now: later))
+        let before = try world.graph.wordEventCount(lemmaId: id)
+        // The old source is now selected in the UI, so it can't be scored.
+        XCTAssertThrowsError(try ContextRecall.respond(to: prompt, with: .answer("resilient"),
+                                                        world: world, excludingArticleID: article, now: later))
+        let disposition = try ContextRecall.respond(to: prompt, with: .skip,
+                                                     world: world, excludingArticleID: article, now: later)
+        XCTAssertEqual(disposition.outcome, .skipped)
+        XCTAssertEqual(try world.graph.wordEventCount(lemmaId: id), before)
+        XCTAssertNil(try ContextRecall.nextPrompt(world: world, now: later))
+    }
+
+    func testConsumedNewest96DoNotStarveOlderEligibleSource() throws {
+        let world = try world()
+        let (id, older, later) = try seedPreviousMark(world)
+        // Make the unconsumed source sort strictly after the consumed sources.
+        try world.database.dbWriter.write { db in
+            try db.execute(sql: "UPDATE comp_word_event SET occurred_at = ? WHERE region_id = ?",
+                           arguments: [later.addingTimeInterval(-86_400),
+                                       RegionRef.generate(articleId: older, title: nil).id])
+        }
+        for _ in 0..<100 {
+            let article = try saveArticle("The resilient group continued.",
+                                          word: "resilient", id: id, world: world)
+            try RegionRecorder(world: world).recordReadingMark(
+                surface: "resilient", lemmaId: id, known: false,
+                region: .generate(articleId: article, title: nil))
+            let auditID = ContextRecall.promptID(articleID: article, lemmaId: id)
+            let skipped = ContextRecallResult(outcome: .skipped, answer: nil, recordedAt: later,
+                                              lemmaId: id, articleID: article)
+            try world.registry.insertNode(id: auditID, kind: .event, createdAt: later)
+            try world.registry.upsertComponent(CustomDataComponent(
+                entityId: auditID, payloadJson: String(decoding: try JSONEncoder().encode(skipped), as: UTF8.self)))
+        }
+        XCTAssertEqual(try ContextRecall.nextPrompt(world: world, now: later)?.articleID, older)
+    }
+
 }

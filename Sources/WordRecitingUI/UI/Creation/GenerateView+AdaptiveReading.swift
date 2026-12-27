@@ -156,8 +156,8 @@ extension GenerateView {
     }
 
     /// Dismissing before an answer is neutral and terminal for this context,
-    /// just like Skip. If the article selection already changed, a stale
-    /// disposition simply cannot be recorded; no learning event is possible.
+    /// just like Skip. Core validates the original persisted source identity
+    /// independently of the new displayed article; no score is possible.
     func dismissPendingRecall() {
         guard let prompt = recallPrompt, recallResult == nil else { return }
         recallPrompt = nil
@@ -166,7 +166,7 @@ extension GenerateView {
             recallResult = try ContextRecall.respond(to: prompt, with: .skip, world: vm.world,
                                                       excludingArticleID: vm.readingArticleID)
         } catch {
-            // A changed context is intentionally not reused. No score was made.
+            // If the original source was actually deleted, no score was made.
             recallError = error.localizedDescription
         }
     }

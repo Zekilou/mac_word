@@ -32,7 +32,7 @@ public extension GraphQueries {
         let weak = try weakLemmaDetails(limit: 40).filter { $0.againCount > 0 }
         let pinnedIDs = Set(pins.map(\.lemmaId))
         let dueIDs = Set(due.map(\.lemmaId))
-        let reviewedDueIDs = Set(due.filter { ($0.reps ?? 0) > 0 }.map(\.lemmaId))
+        let reviewedDueIDs = Set(due.filter { ($0.reps ?? 0) > 0 || $0.word.schedule?.lastReviewedAt != nil }.map(\.lemmaId))
         let recordedUnknown = Set(recorded.filter { $0.mastery >= 1 && $0.mastery < 1.5 }.map(\.lemmaID))
         let weakByID = Dictionary(uniqueKeysWithValues: weak.map { ($0.lemmaId, $0.smoothedFailureRate) })
 

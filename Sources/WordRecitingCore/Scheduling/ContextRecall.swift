@@ -27,6 +27,9 @@ public struct ContextRecallResult: Sendable, Codable, Equatable {
     /// Original article spelling, never the user's unverified input.
     public let answer: String?
     public let recordedAt: Date
+    // Optional for decoding the first draft's disposition records safely.
+    let lemmaId: EntityID?
+    let articleID: EntityID?
 }
 
 public enum ContextRecallError: LocalizedError {
@@ -83,13 +86,27 @@ public enum ContextRecall {
         return "context-recall-\(hash)"
     }
 
+    /// Only Unicode canonical composition, case and whitespace are equivalent.
+    /// Never apply the storage headword parser to typed retrieval responses:
+    /// "physics [arbitrary]" and "physics (n.)" are not exact answers.
+    static func canonicalAnswer(_ value: String) -> String {
+        value.precomposedStringWithCanonicalMapping.lowercased()
+            .precomposedStringWithCanonicalMapping
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     static func eligiblePrompts(_ db: Database, excludingArticleID: EntityID?,
-                                now: Date) throws -> [ContextRecallPrompt] {
-        let cutoff = now.addingTimeInterval(-minimumDelay)
-        let cooldown = now.addingTimeInterval(-sameLemmaCooldown)
+                                now: Date, required: ContextRecallPrompt? = nil,
+                                neutralDismissal: Bool = false) throws -> [ContextRecallPrompt] {
+        // A dismissal records only a neutral terminal disposition for the
+        // originally displayed source. Still validate its exact persisted span
+        // and prior mark, but don't require current scoring eligibility.
+        let cutoff = neutralDismissal ? Date.distantFuture : now.addingTimeInterval(-minimumDelay)
+        let cooldown = neutralDismissal ? Date.distantFuture : now.addingTimeInterval(-sameLemmaCooldown)
+        let excludedArticle = neutralDismissal ? nil : excludingArticleID
         let currentBody: String?
         let currentTargets: Set<EntityID>
-        if let excludingArticleID {
+        if let excludingArticleID = excludedArticle {
             currentBody = try String.fetchOne(db, sql: """
                 SELECT text_a FROM comp_text WHERE entity_id = ?
                 """, arguments: [excludingArticleID])
@@ -101,15 +118,29 @@ public enum ContextRecall {
             currentBody = nil
             currentTargets = []
         }
-        func comparable(_ value: String) -> String {
-            value.precomposedStringWithCanonicalMapping.lowercased()
-                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        }
-
-        // Require explicit previous article interaction (not a generation or open alone).
-        // Limit candidate rows; recent reopen/feedback and already-recalled lemmas wait.
-        let rows = try Row.fetchAll(db, sql: """
-            WITH marked AS (
+        // Filter known consumed dispositions before the LIMIT. Audit payloads
+        // use JSONEncoder's default Date reference-epoch seconds. For a legacy
+        // answer-exposing disposition missing the lemma, conservatively wait
+        // the cooldown for all candidates; it must never become a fresh success.
+        var prompts: [ContextRecallPrompt] = []
+        var added = Set<EntityID>()
+        let requiredArticle = required?.articleID ?? ""
+        let requiredLemma = required?.lemmaId ?? ""
+        let pageSize = 96
+        // Invalid spans or legacy records may still be found after the SQL
+        // filter. Scan bounded additional pages instead of permanently starving
+        // every eligible candidate behind the first 96.
+        for page in 0..<4 {
+            let rows = try Row.fetchAll(db, sql: """
+            WITH dispositions AS (
+                SELECT
+                    CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.articleID') END AS article_id,
+                    CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lemmaId') END AS lemma_id,
+                    CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.outcome') END AS outcome,
+                    CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.recordedAt') END AS recorded_at
+                FROM comp_custom_data
+                WHERE entity_id LIKE 'context-recall-%'
+            ), marked AS (
                 SELECT ev.lemma_id, r.source_id AS article_id, r.entity_id AS region_id,
                        MAX(ev.occurred_at) AS last_mark
                 FROM comp_word_event ev JOIN comp_region r ON r.entity_id = ev.region_id
@@ -132,42 +163,61 @@ public enum ContextRecall {
             JOIN comp_generation_manifest manifest ON manifest.entity_id = marked.article_id
             JOIN edges e ON e.src_id = n.id AND e.dst_id = marked.article_id AND e.rel_type = 'highlighted_in'
             JOIN comp_edge_span span ON span.entity_id = e.id AND span.is_target = 1
-            WHERE NOT EXISTS (
+            WHERE (? = '' OR marked.article_id = ?)
+              AND (? = '' OR marked.lemma_id = ?)
+              AND NOT EXISTS (
+                SELECT 1 FROM dispositions done
+                WHERE done.article_id = marked.article_id AND done.lemma_id = marked.lemma_id
+            )
+              AND NOT EXISTS (
+                SELECT 1 FROM dispositions exposed
+                WHERE exposed.outcome IN ('revealed','notVerified')
+                  AND exposed.recorded_at > ?
+                  AND (exposed.lemma_id = marked.lemma_id OR exposed.lemma_id IS NULL)
+            )
+              AND NOT EXISTS (
                 SELECT 1 FROM comp_word_event recent
                 WHERE recent.lemma_id = marked.lemma_id
                   AND recent.event_kind = 'context_recall_correct'
                   AND recent.occurred_at > ?
             )
             ORDER BY marked.last_mark DESC, marked.article_id, marked.lemma_id, span.start, e.id
-            LIMIT 96
-            """, arguments: [excludingArticleID ?? "", cutoff, cutoff, cutoff, cooldown])
+            LIMIT ? OFFSET ?
+            """, arguments: [excludedArticle ?? "", cutoff, cutoff, cutoff,
+                              requiredArticle, requiredArticle, requiredLemma, requiredLemma,
+                              cooldown.timeIntervalSinceReferenceDate, cooldown,
+                              pageSize, page * pageSize])
 
-        var prompts: [ContextRecallPrompt] = []
-        var added = Set<EntityID>()
-        for row in rows {
-            let articleID: EntityID = row["article_id"]
-            let lemmaId: EntityID = row["lemma_id"]
-            let regionID: EntityID = row["region_id"]
-            let id = promptID(articleID: articleID, lemmaId: lemmaId)
-            guard !added.contains(id), try storedResult(db, id: id) == nil,
-                  let body: String = row["body"],
-                  let surface: String = row["surface_form"],
-                  let headword: String = row["headword"],
-                  let start: Int = row["start"], let end: Int = row["end"],
-                  let json: String = row["manifest_json"],
-                  let manifest = try? JSONDecoder().decode(GenerationManifest.self, from: Data(json.utf8)),
-                  manifest.targets.contains(where: { $0.lemmaId == lemmaId && $0.occurrences > 0 }),
-                  // No guessed inflected form or inferred sense as a correct answer.
-                  WordNormalizer.surfaceKey(headword) == WordNormalizer.surfaceKey(surface),
-                  let masked = maskedSentence(body: body, start: start, end: end, surface: surface)
-            else { continue }
-            // Do not present a cloze whose answer is visible in the current article.
-            if currentTargets.contains(lemmaId) { continue }
-            if let currentBody, comparable(currentBody).contains(comparable(surface)) { continue }
-            added.insert(id)
-            prompts.append(ContextRecallPrompt(id: id, articleID: articleID, lemmaId: lemmaId,
-                                                maskedSentence: masked, expectedSurface: surface,
-                                                regionID: regionID))
+            for row in rows {
+                let articleID: EntityID = row["article_id"]
+                let lemmaId: EntityID = row["lemma_id"]
+                let regionID: EntityID = row["region_id"]
+                let id = promptID(articleID: articleID, lemmaId: lemmaId)
+                guard !added.contains(id), try storedResult(db, id: id) == nil,
+                      let body: String = row["body"],
+                      let surface: String = row["surface_form"],
+                      let headword: String = row["headword"],
+                      let start: Int = row["start"], let end: Int = row["end"],
+                      let json: String = row["manifest_json"],
+                      let manifest = try? JSONDecoder().decode(GenerationManifest.self, from: Data(json.utf8)),
+                      manifest.targets.contains(where: { $0.lemmaId == lemmaId && $0.occurrences > 0 }),
+                      // No guessed inflected form or inferred sense as a correct answer.
+                      canonicalAnswer(headword) == canonicalAnswer(surface),
+                      let masked = maskedSentence(body: body, start: start, end: end, surface: surface)
+                else { continue }
+                // Do not present a cloze whose answer is visible in the current article.
+                if currentTargets.contains(lemmaId) { continue }
+                if let currentBody, canonicalAnswer(currentBody).contains(canonicalAnswer(surface)) { continue }
+                let prompt = ContextRecallPrompt(id: id, articleID: articleID, lemmaId: lemmaId,
+                                                  maskedSentence: masked, expectedSurface: surface,
+                                                  regionID: regionID)
+                // A required presentation may be a later valid occurrence of this
+                // lemma. Don't suppress it merely because an earlier span exists.
+                if let required, required != prompt { continue }
+                added.insert(id)
+                prompts.append(prompt)
+            }
+            if !prompts.isEmpty || rows.count < pageSize { break }
         }
         return prompts
     }
@@ -188,7 +238,7 @@ public enum ContextRecall {
         let masked = (String(chars[lower..<start]) + "____" + String(chars[end..<upper]))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         // If the answer appears elsewhere in this sentence, don't claim it was hidden.
-        guard !masked.localizedCaseInsensitiveContains(surface),
+        guard !canonicalAnswer(masked).contains(canonicalAnswer(surface)),
               masked.filter(\.isLetter).count >= 6 else { return nil }
         return masked
     }
@@ -205,21 +255,26 @@ private struct ContextRecallSystem: System {
 
     func execute(world: World, db: Database, entities: [EntityID], context: Context) throws {
         if try ContextRecall.storedResult(db, id: context.prompt.id) != nil { return }
+        let neutralDismissal: Bool
+        if case .skip = context.response { neutralDismissal = true }
+        else { neutralDismissal = false }
         guard let prompt = try ContextRecall.eligiblePrompts(
-            db, excludingArticleID: context.excludingArticleID, now: context.now)
-            .first(where: { $0 == context.prompt }) else { throw ContextRecallError.stalePrompt }
+            db, excludingArticleID: context.excludingArticleID, now: context.now,
+            required: context.prompt, neutralDismissal: neutralDismissal).first
+        else { throw ContextRecallError.stalePrompt }
 
         let outcome: ContextRecallResult.Outcome
         switch context.response {
         case .skip: outcome = .skipped
         case .reveal: outcome = .revealed
         case .answer(let answer):
-            let key = WordNormalizer.surfaceKey(answer)
+            let key = ContextRecall.canonicalAnswer(answer)
             guard !key.isEmpty else { throw ContextRecallError.emptyAnswer }
-            outcome = key == WordNormalizer.surfaceKey(prompt.expectedSurface) ? .exactMatch : .notVerified
+            outcome = key == ContextRecall.canonicalAnswer(prompt.expectedSurface) ? .exactMatch : .notVerified
         }
         let result = ContextRecallResult(outcome: outcome,
-            answer: outcome == .skipped ? nil : prompt.expectedSurface, recordedAt: context.now)
+            answer: outcome == .skipped ? nil : prompt.expectedSurface, recordedAt: context.now,
+            lemmaId: prompt.lemmaId, articleID: prompt.articleID)
         // Disposition audit + optional positive evidence + posterior share one transaction.
         // No raw learner input, no review/card rows, and no changes to explicit mastery.
         try world.registry.insertNode(db, id: prompt.id, kind: .event, createdAt: context.now)
