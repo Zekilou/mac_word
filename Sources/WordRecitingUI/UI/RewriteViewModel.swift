@@ -244,9 +244,11 @@ final class RewriteViewModel {
                 targetLemmas: targetIds,
                 constraints: constraints,
                 graph: world.graph)
+            try Task.checkCancellation()
             try world.run(ContentGenSystem(), context: ContentGenContext(
                 article: article, targetLemmas: targetIds,
-                sourceText: source, topic: nil))
+                sourceText: source, topic: nil,
+                requestedModel: GenerationModelConfiguration.capture(from: generator)))
             resultArticle = article
             genStage = nil
             loadHistory()
