@@ -83,9 +83,15 @@ final class RewriteViewModelTests: XCTestCase {
 
         XCTAssertNil(vm.errorMessage)
         let article = try XCTUnwrap(vm.resultArticle)
-        // 目标词未匹配到 lemma → 不替换，body 原样
+        // 未知词已成为真正的目标词；纯规则 mock 没有此词的同义词，保留原文而非硬塞。
         XCTAssertEqual(article.body, "I will abandon this project.")
         XCTAssertEqual(article.spans.count, 0)
+        let id = try XCTUnwrap(graph.findLemmaId(byTextA: "unknownword"))
+        XCTAssertNil(try graph.cardForLemma(id))
+        XCTAssertNil(try graph.lemmaMastery(lemmaId: id))
+        XCTAssertNil(try graph.masteryBelief(lemmaId: id))
+        XCTAssertTrue(try graph.wordEvents(lemmaId: id).isEmpty)
+        XCTAssertEqual(vm.omittedTargetWords, ["unknownword"])
     }
 
     @MainActor func testRunRewriteEmptySourceProducesEmptyBody() async throws {

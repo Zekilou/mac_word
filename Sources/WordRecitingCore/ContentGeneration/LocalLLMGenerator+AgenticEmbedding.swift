@@ -77,8 +77,11 @@ extension LocalLLMGenerator {
                     switch try await embedWord(
                         word: a.word, anchorIndex: a.sentenceIndex, associations: a.associations,
                         sentences: sentences, usedIndexes: used, config: config) {
-                    case .success(let newSentence):
-                        replacements[a.sentenceIndex] = newSentence
+                    case .success(let newSentence, let acceptedAnchor):
+                        // 语义验证针对实际采用的锚点。换锚后必须写回此句，
+                        // 并保留位置，避免后面的词覆盖这次已通过的改写。
+                        replacements[acceptedAnchor] = newSentence
+                        used.insert(acceptedAnchor)
                     case .skipped(let s):
                         skipped.append(s)
                         used.insert(a.sentenceIndex)
@@ -297,9 +300,20 @@ extension LocalLLMGenerator {
             throw ArticleGenError.noArticle
         }
 
+        // 润色可能丢词，规则兜底也可能把之前跳过的词补回。最终正文的 span 才是事实。
+        let finalSpans = Self.findTargetSpans(body: finalBody, surfaces: surfaces)
+        let finalHits = Set(finalSpans.compactMap(\.lemmaId))
+        var reasons: [String: String] = [:]
+        for item in finalSkipped {
+            reasons[item.word.lowercased()] = item.reason
+        }
+        finalSkipped = targetLemmas.compactMap { id in
+            guard !finalHits.contains(id), let word = surfaces[id] else { return nil }
+            return SkippedWord(word: word, reason: reasons[word.lowercased()] ?? "最终正文未自然融入")
+        }
         return GeneratedArticle(
             body: finalBody,
-            spans: Self.findTargetSpans(body: finalBody, surfaces: surfaces),
+            spans: finalSpans,
             generatorId: Self.identifier, tier: Self.tier,
             plan: nil, strategy: strategy, skippedWords: finalSkipped)
     }

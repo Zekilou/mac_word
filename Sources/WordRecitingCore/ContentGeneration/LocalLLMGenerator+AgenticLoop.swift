@@ -6,7 +6,7 @@ extension LocalLLMGenerator {
 
     /// 一个词融入的最终产物。
     enum EmbedResult: Sendable {
-        case success(String)
+        case success(String, anchorIndex: Int)
         case skipped(SkippedWord)
     }
 
@@ -67,7 +67,7 @@ extension LocalLLMGenerator {
                         id: "embed-\(word)", kind: .embedding,
                         message: "融入 \(word)：改写成功（锚点句#\(anchor)）",
                         detail: nil, status: .done)))
-                    return .success(rewritten)
+                    return .success(rewritten, anchorIndex: anchor)
                 case .fail(let reasons):
                     lastFeedback = reasons
                 }
@@ -98,19 +98,16 @@ extension LocalLLMGenerator {
         if duplicate { reasons.append("重复输出") }
         history.append(rewritten)
 
-        let shouldVerify: Bool
-        switch config.verification {
-        case .light: shouldVerify = false
-        case .standard: shouldVerify = !history.semanticChecked
-        case .strict: shouldVerify = true
-        }
-        if contains && !duplicate && shouldVerify {
-            history.markSemanticChecked()
+        // 标准/严格档均要求最终被采纳的候选通过语义验证。
+        // 首次即成功时仍只调用一次；被拒绝的候选不能替后续候选预支验证结果。
+        if contains && !duplicate && config.verification != .light {
             let raw = try? await client.complete(
                 prompt: AgenticPrompts.verificationPrompt(original: original, rewritten: rewritten),
                 maxTokens: 60, temperature: 0)
-            if !AgenticPrompts.parseVerification(raw) {
-                reasons.append("意思改变")
+            switch AgenticPrompts.verificationDecision(raw) {
+            case .accepted: break
+            case .rejected: reasons.append("意思改变")
+            case .unavailable: reasons.append("语义验证未获得明确结果")
             }
         }
         return reasons.isEmpty ? .pass : .fail(reasons)
@@ -130,7 +127,8 @@ extension LocalLLMGenerator {
     /// 锚点后第一个未被占用的句索引（循环找，找不到返回 nil）。
     private func nextFreeAnchor(after idx: Int, in sentences: [String], used: Set<Int>) -> Int? {
         guard !sentences.isEmpty else { return nil }
-        for offset in 1...sentences.count {
+        guard sentences.count > 1 else { return nil }
+        for offset in 1..<sentences.count {
             let candidate = (idx + offset) % sentences.count
             if !used.contains(candidate) && !sentences[candidate].isEmpty {
                 return candidate
@@ -140,12 +138,10 @@ extension LocalLLMGenerator {
     }
 }
 
-/// 循环内历史：已尝试句子（重复检测）+ 语义是否已判定。
+/// 循环内历史：已尝试句子（重复检测）。语义验证属于具体候选，不缓存为全局通过。
 final class AttemptHistory: @unchecked Sendable {
     private(set) var attempts: [String] = []
-    private(set) var semanticChecked = false
     func append(_ s: String) { attempts.append(s) }
-    func markSemanticChecked() { semanticChecked = true }
     /// 与历史任一尝试归一化相似度 > 0.9 视为重复。
     func isDuplicate(_ s: String) -> Bool {
         attempts.contains { Self.similarity($0, s) > 0.9 }
