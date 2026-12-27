@@ -97,8 +97,12 @@ struct ReadingView: View {
     }
 
     private func articleRow(_ item: RSSItem) -> some View {
+        let sourceID = vm.selectedSourceId
         let selected = vm.selectedItem?.id == item.id
-        return ListRow(selected: selected, action: { vm.selectArticle(item) }) {
+        return ListRow(selected: selected, action: {
+            guard let sourceID else { return }
+            vm.selectArticle(item, fromSourceID: sourceID)
+        }) {
             VStack(alignment: .leading, spacing: Space.xxs) {
                 Text(item.title)
                     .font(Type.caption)
@@ -149,7 +153,7 @@ struct ReadingView: View {
 
     /// 保留正文段落与原始出现词形；只在开启状态色时按去重词元加载状态。
     private var wordCloud: some View {
-        let displayedID = vm.selectedItem?.id
+        let displayedRequestID = vm.articleRequestID
         let displayedBody = vm.articleText
         let states: [String: WordMarkState] = showStateColors
             ? Dictionary(uniqueKeysWithValues: vm.words.map { ($0.lemma, vm.markState(for: $0)) })
@@ -159,13 +163,14 @@ struct ReadingView: View {
             showStateColors: showStateColors, interactive: !vm.isFetchingArticle,
             wordState: { states[$0.lemma] ?? .pending },
             onMark: { token, known in
-                guard vm.selectedItem?.id == displayedID, vm.articleText == displayedBody else {
+                guard vm.articleRequestID == displayedRequestID, vm.articleText == displayedBody else {
                     throw CocoaError(.userCancelled)
                 }
                 try vm.recordReadingMark(
-                    InitWord(surface: token.surface, lemma: token.lemma), known: known)
+                    InitWord(surface: token.surface, lemma: token.lemma), known: known,
+                    requestID: displayedRequestID)
             })
-            .id(vm.selectedItem?.id)
+            .id(displayedRequestID)
     }
 
     /// 摘要末尾的「Continue Reading」：RSS 摘要只有一小段，跳系统浏览器看全文。
