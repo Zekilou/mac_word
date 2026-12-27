@@ -38,6 +38,8 @@ public final class RSSViewModel {
 
     /// 测试注入：非 nil 时用此 URLSession（绕过真实网络）。
     var sessionOverride: URLSession?
+    private var sourceRequestID = UUID()
+    private(set) var articleRequestID = UUID()
 
     public init(world: World, store: RSSSourceStore = .shared) {
         self.world = world
@@ -62,13 +64,21 @@ public final class RSSViewModel {
         selectedSourceId = id
         items = []
         selectedItem = nil
+        articleRequestID = UUID()
+        articleText = ""
         words = []
+        isFetchingArticle = false
         fetchSource()
     }
 
     public func fetchSource() {
+        let requestID = UUID()
+        sourceRequestID = requestID
         guard let source = sources.first(where: { $0.id == selectedSourceId }),
-              let url = source.url else { return }
+              let url = source.url else {
+            isFetchingSource = false
+            return
+        }
         isFetchingSource = true
         errorMessage = nil
         Task {
@@ -76,11 +86,13 @@ public final class RSSViewModel {
                 let data = try await session.data(from: url).0
                 let parsed = try RSSParser.parse(data: data)
                 await MainActor.run {
+                    guard sourceRequestID == requestID else { return }
                     items = parsed
                     isFetchingSource = false
                 }
             } catch {
                 await MainActor.run {
+                    guard sourceRequestID == requestID else { return }
                     errorMessage = "抓取失败：\(error.localizedDescription)"
                     isFetchingSource = false
                 }
@@ -93,7 +105,10 @@ public final class RSSViewModel {
     /// 打开文章：feed 全文（content:encoded）→ 仅摘要时抓原文提取正文 → 失败回退摘要 → 提取词元 → 记 seen。
     /// @ai: 只提取正文供阅读，不落库全文；抓取失败静默回退摘要。
     public func selectArticle(_ item: RSSItem) {
+        let requestID = UUID()
+        articleRequestID = requestID
         selectedItem = item
+        articleText = ""
         words = []
         isFetchingArticle = true
         errorMessage = nil
@@ -108,7 +123,7 @@ public final class RSSViewModel {
         }
         // 2. 只有摘要（BBC/Guardian/NYT 等新闻源现状）→ 抓原文提取正文
         if let link = URL(string: item.link) {
-            fetchFullArticle(link: link, fallback: summary)
+            fetchFullArticle(link: link, fallback: summary, requestID: requestID)
             return
         }
         // 3. 无 link → 摘要兜底 / 结束
@@ -120,54 +135,63 @@ public final class RSSViewModel {
     }
 
     /// 抓取原文 HTML → 提取正文；失败或提取为空则回退摘要。
-    private func fetchFullArticle(link: URL, fallback: String) {
+    private func fetchFullArticle(link: URL, fallback: String, requestID: UUID) {
         Task {
             do {
                 let data = try await session.data(from: link).0
                 let html = String(decoding: data, as: UTF8.self)
                 let extracted = ArticleExtractor.extract(from: html)
                 await MainActor.run {
-                    if !extracted.isEmpty {
-                        presentArticle(text: extracted)
-                    } else if !fallback.isEmpty {
-                        presentArticle(text: fallback)
-                    } else {
-                        errorMessage = "原文抓取未提取到正文"
-                        isFetchingArticle = false
-                    }
+                    finishArticleRequest(requestID, text: extracted, fallback: fallback,
+                                         failureMessage: "原文抓取未提取到正文")
                 }
             } catch {
                 await MainActor.run {
-                    if !fallback.isEmpty {
-                        presentArticle(text: fallback)
-                    } else {
-                        errorMessage = "原文抓取失败：\(error.localizedDescription)"
-                        isFetchingArticle = false
-                    }
+                    finishArticleRequest(requestID, text: "", fallback: fallback,
+                                         failureMessage: "原文抓取失败：\(error.localizedDescription)")
                 }
             }
         }
     }
 
+    /// Single completion path, also testable without timing real network requests.
+    func finishArticleRequest(_ requestID: UUID, text: String, fallback: String,
+                              failureMessage: String) {
+        guard articleRequestID == requestID else { return }
+        if !text.isEmpty {
+            presentArticle(text: text)
+        } else if !fallback.isEmpty {
+            presentArticle(text: fallback)
+        } else {
+            errorMessage = failureMessage
+            isFetchingArticle = false
+        }
+    }
+
     /// 当前文章的显示上下文（region id 稳定可复用）。
     private var currentRegion: RegionRef {
-        RegionRef.rss(articleId: selectedItem?.id ?? "unknown", title: selectedItem?.title)
+        // RSS GUIDs need only be unique within one source. Include a length-prefixed
+        // source ID to avoid attributing two feeds' common GUIDs to one article.
+        let source = selectedSourceId ?? ""
+        let item = selectedItem?.id ?? "unknown"
+        return RegionRef.rss(articleId: "\(source.count):\(source)\(item)", title: selectedItem?.title)
     }
 
     public func presentArticle(text: String) {
         articleText = text
         words = VocabularyInitGenerator.extractWords(text)
-        // 自动记录"出现过"：全部词 seen+1，mastery 不变（无记录保持 0）
-        let seenWords = words.map(\.lemma)
-        do {
-            try world.run(UserKnownSystem(), context: .markSeen(words: seenWords, source: "rss"))
-            reloadStates()
-        } catch {
-            errorMessage = "词汇记录失败：\(error)"
+        // An open is unverified attention: record unique article exposure without
+        // promoting mastery. Explicit feedback and posterior share one transaction.
+        // A caller with no selected article must not fabricate a region identity.
+        if selectedItem != nil {
+            do {
+                try RegionRecorder(world: world).recordRSSSeen(
+                    surfaces: words.map(\.lemma), region: currentRegion)
+                reloadStates()
+            } catch {
+                errorMessage = "词汇记录失败：\(error)"
+            }
         }
-        // 被动看到 → 低可信词事件（trust = 0）
-        RegionRecorder(world: world).record(
-            surfaces: seenWords, region: currentRegion, kind: .seen, trust: 0.0)
         isFetchingArticle = false
     }
 
@@ -195,23 +219,11 @@ public final class RSSViewModel {
     /// @ai: learning（学习中）由 View 弹确认后走 setExtreme，不在此切换。
     public func toggle(_ word: InitWord) {
         guard let lemmaId = try? world.graph.findLemmaId(byTextA: word.lemma) else { return }
-        let op: UserKnownOp
-        let eventKind: WordEventKind
-        switch markState(for: word) {
-        case .known:
-            op = .markUnknown(lemmaId: lemmaId, source: "rss")
-            eventKind = .markUnknown
-        case .unknown:
-            op = .markKnown(lemmaId: lemmaId, source: "rss")
-            eventKind = .markKnown
-        case .seen, .pending, .learning:
-            op = .markUnknown(lemmaId: lemmaId, source: "rss")
-            eventKind = .markUnknown
-        }
+        let known = markState(for: word) == .unknown
+        guard selectedItem != nil else { return }
         do {
-            try world.run(UserKnownSystem(), context: op)
-            RegionRecorder(world: world).record(
-                lemmaIds: [lemmaId], region: currentRegion, kind: eventKind, trust: 1.0)
+            try RegionRecorder(world: world).recordRSSMark(
+                lemmaId: lemmaId, known: known, region: currentRegion)
             reloadStates()
         } catch {
             errorMessage = "标记失败：\(error)"
@@ -227,14 +239,10 @@ public final class RSSViewModel {
     /// @ai: 用户确认后把"学习中"词落到两端极值；极端词修改无需确认直接走 toggle。
     public func setExtreme(_ word: InitWord, known: Bool) {
         guard let lemmaId = try? world.graph.findLemmaId(byTextA: word.lemma) else { return }
-        let op: UserKnownOp = known
-            ? .markKnown(lemmaId: lemmaId, source: "rss")
-            : .markUnknown(lemmaId: lemmaId, source: "rss")
+        guard selectedItem != nil else { return }
         do {
-            try world.run(UserKnownSystem(), context: op)
-            RegionRecorder(world: world).record(
-                surfaces: [word.lemma], region: currentRegion,
-                kind: known ? .markKnown : .markUnknown, trust: 1.0)
+            try RegionRecorder(world: world).recordRSSMark(
+                lemmaId: lemmaId, known: known, region: currentRegion)
             reloadStates()
         } catch {
             errorMessage = "标记失败：\(error)"
