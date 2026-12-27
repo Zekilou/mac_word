@@ -143,7 +143,7 @@ private func quickLookupDispatch(_ next: EventHandlerCallRef?, _ event: EventRef
     let status = GetEventParameter(event,
                                    EventParamName(kEventParamDirectObject),
                                    EventParamType(typeEventHotKeyID),
-                                   nil, MemoryLayout<EventHotKeyID>.size, nil, &keyID)
+                                   nil, ByteCount(MemoryLayout<EventHotKeyID>.size), nil, &keyID)
     guard status == noErr else { return status }
     guard keyID.signature == CarbonQuickLookupHotKey.signature else {
         return OSStatus(eventNotHandledErr)
