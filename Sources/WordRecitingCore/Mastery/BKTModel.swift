@@ -27,7 +27,7 @@ public struct BKTParameters: Sendable, Equatable, Codable {
         cdWeight: 0.10,
         cdCap: 5,
         fallbackPrior: 0.30,
-        version: "bkt-1")
+        version: "bkt-2-evidence")
 
     public init(baseLearnRate: Double, cdWeight: Double, cdCap: Int,
                 fallbackPrior: Double, version: String) {
@@ -101,5 +101,31 @@ enum BKTModel {
                             distinctRegions: distinctRegions, parameters: parameters)
         }
         return belief
+    }
+}
+
+/// Project actual word events to posterior beliefs. The mathematical BKT update above
+/// still models a *real learning opportunity*, including zero-trust observations.
+/// An article being rendered/opened is not evidence that the learner attended to a
+/// word. Keep those events for exposure/activity metrics, but do not feed them (or
+/// other zero-trust events) into the posterior or its contextual diversity multiplier.
+/// A prior alone is not a posterior: leave belief nil until an informative event.
+struct BKTEvidenceProjection {
+    private(set) var belief: Double?
+    private(set) var opportunities = 0
+    private(set) var lastEventAt: Date?
+    private var evidenceRegions = Set<EntityID>()
+
+    init() {}
+
+    mutating func observe(_ event: GraphQueries.WordEventRow, prior: Double,
+                          parameters: BKTParameters) {
+        guard let kind = WordEventKind(rawValue: event.kind),
+              event.trust.isFinite, event.trust > 0 else { return }
+        evidenceRegions.insert(event.regionId)
+        belief = BKTModel.update(belief: belief ?? prior, kind: kind, trust: event.trust,
+                                 distinctRegions: evidenceRegions.count, parameters: parameters)
+        opportunities += 1
+        lastEventAt = event.occurredAt
     }
 }
