@@ -1,0 +1,194 @@
+{
+  "comparison_rule": "Compare matched cases, repeats, settings and pipeline only. Direct prompt smoke is NOT the native WIC pipeline.",
+  "corpus": "wic-fixed-context-v1",
+  "corpus_sha256": "d03b01b2fac3fbd2f2b974a80e14e017ca2ba66d6f815f8e6091407dec5293ee",
+  "frequency_resource": null,
+  "runs": [
+    {
+      "attempted": 1,
+      "cases": [
+        {
+          "case_id": "g08-water/rewrite",
+          "elapsed_ms": 2978.8111000088975,
+          "error_kind": null,
+          "metrics": {
+            "difficulty_proxies": {
+              "non_target_long_word_fraction": 0.0833,
+              "non_target_word_count": 72,
+              "sentence_count_proxy": 5,
+              "word_count": 72,
+              "words_per_sentence_proxy": 14.4
+            },
+            "elapsed_ms": 2978.8111000088975,
+            "engine_token_observations": {
+              "eval_count": 87,
+              "eval_duration": 267017999,
+              "load_duration": 2627714700,
+              "prompt_eval_count": 226,
+              "prompt_eval_duration": 76282000,
+              "total_duration": 2977547400
+            },
+            "failed_llm_calls": 0,
+            "first_visible_ms": 2712.230700068176,
+            "human_quality": null,
+            "invalid_mapped_spans": null,
+            "llm_calls_observed": 1,
+            "mapped_hits": null,
+            "max_prompt_characters": 930,
+            "max_requested_output_tokens": 400,
+            "process_high_water_rss_bytes": null,
+            "requested": 3,
+            "surface_hits": []
+          },
+          "repeat_index": 0,
+          "terminal": "completed"
+        }
+      ],
+      "completed": 1,
+      "completed_target_denominator": 3,
+      "elapsed_ms_completed": {
+        "max": 2978.8111000088975,
+        "median": 2978.8111000088975,
+        "n": 1,
+        "p95_nearest_rank": 2978.8111000088975
+      },
+      "failed_or_cancelled": 0,
+      "first_visible_ms_completed": {
+        "max": 2712.230700068176,
+        "median": 2712.230700068176,
+        "n": 1,
+        "p95_nearest_rank": 2712.230700068176
+      },
+      "header": {
+        "caseIDs": [
+          "g08-water/rewrite",
+          "g11-club/generate"
+        ],
+        "corpusSHA256": "d03b01b2fac3fbd2f2b974a80e14e017ca2ba66d6f815f8e6091407dec5293ee",
+        "embeddingProvider": "none",
+        "engine": "ollama",
+        "engineContextWindow": 2048,
+        "engineContextWindowInterpretation": "requested, not independently verified",
+        "maxOutputTokens": 400,
+        "model": "qwen2.5:1.5b",
+        "modelDigest": "65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b",
+        "os": "Windows-11-10.0.26300-SP0",
+        "pipeline": "provider-direct-smoke",
+        "pipelineContextWindow": null,
+        "profile": "direct-single-prompt",
+        "repeats": 1,
+        "revision": "aa932d14d2aa9132c2f3998e64e242b1d75f8fa5",
+        "runID": "e037c44a26154b25a15616a88310cc11",
+        "schemaVersion": 1,
+        "temperature": 0.2,
+        "thinking": false,
+        "threads": null,
+        "type": "run",
+        "verification": null
+      },
+      "human_review": null,
+      "invalid_mapped_spans": null,
+      "mapped_hits": null,
+      "mapped_target_denominator": null,
+      "missing": [
+        [
+          "g11-club/generate",
+          0
+        ]
+      ],
+      "note": "No CEFR, knowledge, retention, or independent semantic score inferred. Elapsed timing is for the recorded pipeline only; process high-water RSS is not model RSS.",
+      "process_high_water_rss_bytes": null,
+      "surface_hits": 0
+    },
+    {
+      "attempted": 1,
+      "cases": [
+        {
+          "case_id": "g08-water/rewrite",
+          "elapsed_ms": 2606.86469997745,
+          "error_kind": null,
+          "metrics": {
+            "difficulty_proxies": {
+              "non_target_long_word_fraction": 0.0286,
+              "non_target_word_count": 70,
+              "sentence_count_proxy": 5,
+              "word_count": 70,
+              "words_per_sentence_proxy": 14
+            },
+            "elapsed_ms": 2606.86469997745,
+            "engine_token_observations": {
+              "eval_count": 82,
+              "eval_duration": 177350000,
+              "load_duration": 2291964700,
+              "prompt_eval_count": 213,
+              "prompt_eval_duration": 116948000,
+              "total_duration": 2590446400
+            },
+            "failed_llm_calls": 0,
+            "first_visible_ms": 2429.488099995069,
+            "human_quality": null,
+            "invalid_mapped_spans": null,
+            "llm_calls_observed": 1,
+            "mapped_hits": null,
+            "max_prompt_characters": 930,
+            "max_requested_output_tokens": 400,
+            "process_high_water_rss_bytes": null,
+            "requested": 3,
+            "surface_hits": []
+          },
+          "repeat_index": 0,
+          "terminal": "completed"
+        }
+      ],
+      "completed": 1,
+      "completed_target_denominator": 3,
+      "elapsed_ms_completed": {
+        "max": 2606.86469997745,
+        "median": 2606.86469997745,
+        "n": 1,
+        "p95_nearest_rank": 2606.86469997745
+      },
+      "failed_or_cancelled": 0,
+      "first_visible_ms_completed": {
+        "max": 2429.488099995069,
+        "median": 2429.488099995069,
+        "n": 1,
+        "p95_nearest_rank": 2429.488099995069
+      },
+      "header": {
+        "caseIDs": [
+          "g08-water/rewrite"
+        ],
+        "corpusSHA256": "d03b01b2fac3fbd2f2b974a80e14e017ca2ba66d6f815f8e6091407dec5293ee",
+        "embeddingProvider": "none",
+        "engine": "ollama",
+        "engineContextWindow": 2048,
+        "engineContextWindowInterpretation": "requested, not independently verified",
+        "maxOutputTokens": 400,
+        "model": "qwen3:0.6b",
+        "modelDigest": "7df6b6e09427a769808717c0a93cadc4ae99ed4eb8bf5ca557c90846becea435",
+        "os": "Windows-11-10.0.26300-SP0",
+        "pipeline": "provider-direct-smoke",
+        "pipelineContextWindow": null,
+        "profile": "direct-single-prompt",
+        "repeats": 1,
+        "revision": "aa932d14d2aa9132c2f3998e64e242b1d75f8fa5",
+        "runID": "f9ba96c8c32241d2be16afc524a0b58c",
+        "schemaVersion": 1,
+        "temperature": 0.2,
+        "thinking": false,
+        "threads": null,
+        "type": "run",
+        "verification": null
+      },
+      "human_review": null,
+      "invalid_mapped_spans": null,
+      "mapped_hits": null,
+      "mapped_target_denominator": null,
+      "missing": [],
+      "note": "No CEFR, knowledge, retention, or independent semantic score inferred. Elapsed timing is for the recorded pipeline only; process high-water RSS is not model RSS.",
+      "process_high_water_rss_bytes": null,
+      "surface_hits": 0
+    }
+  ]
+}
