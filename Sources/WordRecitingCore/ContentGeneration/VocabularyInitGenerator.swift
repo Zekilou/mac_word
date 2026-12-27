@@ -237,7 +237,7 @@ public struct VocabularyInitGenerator: Sendable {
     }
 
     /// 从段落提取词元：分词（字母 + - + '）→ 小写归一化 → 去重保序。
-    /// @ai: 变体（battles/battle）归一后合并为同一词元，提交时按 lemma 落库。
+    /// @ai: 仅字面词面去重；没有语义证据时不把不同词形的自评合并。
     static func extractWords(_ text: String) -> [InitWord] {
         let chars = Array(text)
         var seen = Set<String>()
@@ -247,9 +247,9 @@ public struct VocabularyInitGenerator: Sendable {
             if chars[i].isLetter {
                 var j = i
                 while j < chars.count, chars[j].isLetter
-                    || chars[j] == "-" || chars[j] == "'" { j += 1 }
+                    || chars[j] == "-" || chars[j] == "'" || chars[j] == "’" { j += 1 }
                 let surface = String(chars[i..<j])
-                let lemma = WordNormalizer.normalize(surface)
+                let lemma = WordNormalizer.surfaceKey(surface)
                 if !lemma.isEmpty, seen.insert(lemma).inserted {
                     result.append(InitWord(surface: surface, lemma: lemma))
                 }
