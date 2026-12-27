@@ -505,9 +505,11 @@ final class GenerateViewModel {
                             id: "save", kind: .saving,
                             message: "正在保存…", detail: nil, status: .running)))
                     }
+                    try Task.checkCancellation()
                     try world.run(ContentGenSystem(), context: ContentGenContext(
                         article: article, targetLemmas: targetIds,
-                        sourceText: topic, topic: topic, mode: .generate))
+                        sourceText: topic, topic: topic, mode: .generate,
+                        requestedModel: GenerationModelConfiguration.capture(from: generator)))
                     await MainActor.run { [weak self] in
                         guard let self else { return }
                         self.resultArticle = article
