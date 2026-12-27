@@ -2,12 +2,13 @@ import SwiftUI
 import WordRecitingCore
 
 /// 阅读（学习区「阅读」子区，spec §4.2）：来源切换（RSS 源）+ 文章列表 + 阅读词块标记。
-/// 核心：文章中的词自动记"出现过"（蓝），不判定会/不会；点击词块才写会/不会。
+/// 正常正文默认不着状态色；点击任意词查看义项，明确自报或 Pin 才执行对应动作。
 /// 源配置在「RSS 源」子区（RSSSourceManagerView），本页只负责阅读。
 /// @ai: 不用 List/HSplitView（macOS 27 beta 拖分栏崩溃规避）。
 struct ReadingView: View {
     let world: World
     @State private var vm: RSSViewModel
+    @State private var showStateColors = false
 
     init(world: World) {
         self.world = world
@@ -59,7 +60,9 @@ struct ReadingView: View {
                 }
 
                 Spacer()
-                legend
+                Toggle("词汇状态", isOn: $showStateColors)
+                    .toggleStyle(.switch).controlSize(.small).font(Type.caption)
+                if showStateColors { legend }
             }
             if let msg = vm.errorMessage {
                 Text(msg).font(Type.caption).foregroundStyle(.red)
@@ -121,7 +124,7 @@ struct ReadingView: View {
                     Text(item.title)
                         .font(Type.section)
                     HStack(spacing: Space.m) {
-                        Text("左键标不会 · 右键改")
+                        Text("点击任意词查看释义")
                             .font(Type.caption).foregroundStyle(Ink.secondary)
                         Spacer()
                     }
@@ -144,20 +147,25 @@ struct ReadingView: View {
         }
     }
 
-    /// 词块正文（复用 FlowWordsLayout 流式换行）。
+    /// 保留正文段落与原始出现词形；只在开启状态色时按去重词元加载状态。
     private var wordCloud: some View {
-        FlowWordsLayout(spacing: Space.xxs) {
-            ForEach(Self.tokens(of: vm.articleText)) { tok in
-                if tok.isWord,
-                   let word = vm.words.first(where: {
-                       $0.lemma == WordNormalizer.normalize(tok.text.lowercased())
-                   }) {
-                    wordChip(word)
-                } else {
-                    Text(tok.text).font(Type.reading)
+        let displayedID = vm.selectedItem?.id
+        let displayedBody = vm.articleText
+        let states: [String: WordMarkState] = showStateColors
+            ? Dictionary(uniqueKeysWithValues: vm.words.map { ($0.lemma, vm.markState(for: $0)) })
+            : [:]
+        return ContextReadingText(
+            bodyText: displayedBody, spans: [], world: world,
+            showStateColors: showStateColors, interactive: !vm.isFetchingArticle,
+            wordState: { states[$0.lemma] ?? .pending },
+            onMark: { token, known in
+                guard vm.selectedItem?.id == displayedID, vm.articleText == displayedBody else {
+                    throw CocoaError(.userCancelled)
                 }
-            }
-        }
+                try vm.recordReadingMark(
+                    InitWord(surface: token.surface, lemma: token.lemma), known: known)
+            })
+            .id(vm.selectedItem?.id)
     }
 
     /// 摘要末尾的「Continue Reading」：RSS 摘要只有一小段，跳系统浏览器看全文。
@@ -178,67 +186,4 @@ struct ReadingView: View {
         }
     }
 
-    /// 可点击词块：会→绿 / 不会→红 / 学习中→掌握度渐变 / 出现过→蓝 / 未见→极淡灰。
-    /// @ai: 左键统一标不会（可预测）；改会/不会走右键菜单（可逆操作不用 alert 打断）。
-    private func wordChip(_ word: InitWord) -> some View {
-        let state = vm.markState(for: word)
-        return Button {
-            vm.markUnknown(word)
-        } label: {
-            Text(word.surface)
-                .font(Type.reading)
-                .padding(.horizontal, Space.xxs)
-                .padding(.vertical, Space.xxs)
-                .background(state.color.opacity(0.85))
-                .foregroundStyle(state == .pending ? Color.primary : Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: Radius.chip))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button("标为会") { vm.setExtreme(word, known: true) }
-            Button("标为不会") { vm.setExtreme(word, known: false) }
-        }
-        .help(helpText(for: state))
-    }
-
-    private func helpText(for state: WordMarkState) -> String {
-        switch state {
-        case .known: return "已会（左键标不会；右键可改）"
-        case .unknown: return "不会（右键可改为会）"
-        case .learning(let belief): return "\(MasteryPresentation.helpText(belief))；左键标不会，右键改极端"
-        case .seen: return "出现过未确认，模型尚无概率（左键标不会）"
-        case .pending: return "未见（左键标不会）"
-        }
-    }
-
-    // MARK: - 分词
-
-    private struct Tok: Identifiable {
-        let id: Int
-        let text: String
-        let isWord: Bool
-    }
-
-    private static func tokens(of text: String) -> [Tok] {
-        let chars = Array(text)
-        var result: [Tok] = []
-        var i = 0
-        while i < chars.count {
-            if chars[i].isLetter {
-                var j = i
-                while j < chars.count, chars[j].isLetter
-                    || chars[j] == "-" || chars[j] == "'" { j += 1 }
-                result.append(Tok(id: result.count, text: String(chars[i..<j]), isWord: true))
-                i = j
-            } else {
-                let ch = String(chars[i])
-                if !ch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    result.append(Tok(id: result.count, text: ch, isWord: false))
-                }
-                i += 1
-            }
-        }
-        return result
-    }
 }
