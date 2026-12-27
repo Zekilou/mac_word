@@ -238,6 +238,99 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertNil(settings.apiConfigs[0].isThinking, "旧数据解码为未探测")
     }
 
+    // MARK: - Multi-config credential storage
+
+    @MainActor func testMultipleAPIConfigurationsStoreOnlyMetadata() throws {
+        let secrets = InMemorySecretStore()
+        let settings = AppSettings(defaults: defaults, secrets: secrets)
+        let first = APIConfig(id: "one", name: "One", provider: .openai,
+                              model: "gpt-4o", baseURL: "https://example.invalid/v1",
+                              apiKey: "fixture-secret-one")
+        let second = APIConfig(id: "two", name: "Two", provider: .openai,
+                               model: "gpt-4o-mini", baseURL: "https://example.invalid/v1",
+                               apiKey: "fixture-secret-two")
+        settings.upsertAPIConfig(first)
+        settings.upsertAPIConfig(second)
+        let raw = try XCTUnwrap(defaults.data(forKey: "settings.apiConfigs"))
+        let json = try XCTUnwrap(String(data: raw, encoding: .utf8))
+        XCTAssertFalse(json.contains("apiKey"))
+        XCTAssertFalse(json.contains("fixture-secret"))
+        XCTAssertEqual(secrets.secret(for: "settings.apiConfigKey.one"), first.apiKey)
+        XCTAssertEqual(secrets.secret(for: "settings.apiConfigKey.two"), second.apiKey)
+        let reloaded = AppSettings(defaults: defaults, secrets: secrets)
+        reloaded.activateAPIConfig(id: first.id)
+        XCTAssertEqual(reloaded.activeAPIConfig.apiKey, first.apiKey)
+        XCTAssertEqual(reloaded.llmAPIKey, first.apiKey)
+        reloaded.removeAPIConfig(id: first.id)
+        XCTAssertNil(secrets.secret(for: "settings.apiConfigKey.one"))
+        XCTAssertEqual(secrets.secret(for: "settings.apiConfigKey.two"), second.apiKey)
+        reloaded.reset()
+        XCTAssertNil(secrets.secret(for: "settings.apiConfigKey.two"))
+        XCTAssertNil(secrets.secret(for: "settings.llmAPIKey"))
+    }
+
+    @MainActor func testLegacyMultiConfigMigrationIsIdempotentAndPreservesKeys() throws {
+        let legacy = """
+        [{"id":"one","name":"One","provider":"openai",
+          "model":"gpt-4o","baseURL":"https://example.invalid/v1","apiKey":"fixture-legacy-one"},
+         {"id":"two","name":"Two","provider":"openai",
+          "model":"gpt-4o","baseURL":"https://example.invalid/v1","apiKey":"fixture-legacy-two","isThinking":true}]
+        """
+        defaults.set(Data(legacy.utf8), forKey: "settings.apiConfigs")
+        let secrets = InMemorySecretStore()
+        let settings = AppSettings(defaults: defaults, secrets: secrets)
+        XCTAssertEqual(settings.apiConfigs.map(\.apiKey), ["fixture-legacy-one", "fixture-legacy-two"])
+        XCTAssertEqual(settings.apiConfigs.last?.isThinking, true)
+        let data = try XCTUnwrap(defaults.data(forKey: "settings.apiConfigs"))
+        let json = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertFalse(json.contains("apiKey"))
+        XCTAssertFalse(json.contains("fixture-legacy"))
+        let reloaded = AppSettings(defaults: defaults, secrets: secrets)
+        XCTAssertEqual(reloaded.apiConfigs.map(\.apiKey), settings.apiConfigs.map(\.apiKey))
+    }
+
+    @MainActor func testFailedKeychainMigrationPreservesOldBytesForRetry() throws {
+        let legacy = Data("""
+        [{"id":"one","name":"One","provider":"openai",
+          "model":"gpt-4o","baseURL":"https://example.invalid/v1","apiKey":"fixture-legacy"}]
+        """.utf8)
+        defaults.set(legacy, forKey: "settings.apiConfigs")
+        let rejected = RejectingSecretStore()
+        let settings = AppSettings(defaults: defaults, secrets: rejected)
+        XCTAssertEqual(defaults.data(forKey: "settings.apiConfigs"), legacy)
+        XCTAssertNotNil(settings.credentialStorageWarning)
+        var edited = settings.activeAPIConfig
+        edited.apiKey = "fixture-new-secret"
+        settings.upsertAPIConfig(edited)
+        XCTAssertEqual(defaults.data(forKey: "settings.apiConfigs"), legacy)
+        let retry = AppSettings(defaults: defaults, secrets: InMemorySecretStore())
+        XCTAssertEqual(retry.activeAPIConfig.apiKey, "fixture-legacy")
+        XCTAssertNotEqual(defaults.data(forKey: "settings.apiConfigs"), legacy)
+    }
+
+    @MainActor func testFailedLegacySingleKeyMigrationRetainsValue() {
+        defaults.set("fixture-old-single-key", forKey: "settings.llmAPIKey")
+        let failed = AppSettings(defaults: defaults, secrets: RejectingSecretStore())
+        XCTAssertEqual(failed.llmAPIKey, "fixture-old-single-key")
+        XCTAssertEqual(defaults.string(forKey: "settings.llmAPIKey"), "fixture-old-single-key")
+        XCTAssertNotNil(failed.credentialStorageWarning)
+        let recovered = AppSettings(defaults: defaults, secrets: InMemorySecretStore())
+        XCTAssertEqual(recovered.llmAPIKey, "fixture-old-single-key")
+        XCTAssertNil(defaults.string(forKey: "settings.llmAPIKey"))
+    }
+
+    @MainActor func testFailedNewCredentialWriteNeverPersistsPlaintext() {
+        let settings = AppSettings(defaults: defaults, secrets: RejectingSecretStore())
+        let config = APIConfig(id: "new", name: "New", provider: .openai,
+                               model: "gpt-4o", baseURL: "https://example.invalid/v1",
+                               apiKey: "fixture-new-secret")
+        settings.upsertAPIConfig(config)
+        XCTAssertNil(defaults.data(forKey: "settings.apiConfigs"))
+        XCTAssertNil(defaults.string(forKey: "settings.llmAPIKey"))
+        XCTAssertNotEqual(settings.activeAPIConfigID, config.id)
+        XCTAssertNotNil(settings.credentialStorageWarning)
+    }
+
     // MARK: - 本地 agent 增强（useLocalAgentEnhancement / llamaServerBinaryPath / llamaServerLifecycle）
 
     @MainActor func testLocalAgentEnhancementDefaults() {
@@ -375,4 +468,10 @@ final class AppSettingsTests: XCTestCase {
 /// onChange 回调在非隔离上下文执行，用引用容器承载结果（避免 Swift 6 捕获 var 报错）。
 private final class FiredBox: @unchecked Sendable {
     var value = false
+}
+
+private final class RejectingSecretStore: SecretStore {
+    func secret(for key: String) -> String? { nil }
+    @discardableResult
+    func setSecret(_ value: String?, for key: String) -> Bool { value == nil }
 }
