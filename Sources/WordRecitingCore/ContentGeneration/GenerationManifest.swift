@@ -34,24 +34,35 @@ public struct GenerationManifest: Codable, Sendable, Equatable {
         SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Literal stored identity only. A synonym/guessed inflection is not a confirmed alias.
+    static func validTargetSpan(_ span: SpanInfo, in chars: [Character], surfaces: [EntityID: String]) -> Bool {
+        guard let id = span.lemmaId, let stored = surfaces[id],
+              span.hasLiteralWordBoundaries(in: chars),
+              String(chars[span.start..<span.end]) == span.surfaceForm else { return false }
+        return WordNormalizer.surfaceKey(stored) == WordNormalizer.surfaceKey(span.surfaceForm)
+    }
+
+    var targetSurfaces: [EntityID: String] {
+        Dictionary(uniqueKeysWithValues: targets.compactMap { target in
+            target.surface.map { (target.lemmaId, $0) }
+        })
+    }
+
+    /// The just-saved reader uses the same identity gate as persisted history.
+    public static func validatedForReading(_ article: GeneratedArticle, manifest: GenerationManifest?) -> GeneratedArticle {
+        let chars = Array(article.body)
+        let surfaces = manifest?.targetSurfaces ?? [:]
+        return GeneratedArticle(body: article.body,
+            spans: article.spans.filter { !$0.isTarget || validTargetSpan($0, in: chars, surfaces: surfaces) },
+            generatorId: article.generatorId, tier: article.tier, plan: article.plan,
+            strategy: article.strategy, skippedWords: article.skippedWords)
+    }
+
     static func build(db: Database, context: ContentGenContext) throws -> GenerationManifest {
         let article = context.article
         let chars = Array(article.body)
         var requested = Set<EntityID>()
         let targetIds = context.targetLemmas.filter { requested.insert($0).inserted }
-        // Deduplicate identical mapped ranges; they are one occurrence, not multiple exposures.
-        var occurrences: [EntityID: Set<Range<Int>>] = [:]
-        var invalidTargetSpanCount = 0
-        for span in article.spans where span.isTarget {
-            guard let id = span.lemmaId, requested.contains(id),
-                  span.hasLiteralWordBoundaries(in: chars),
-                  String(chars[span.start..<span.end]) == span.surfaceForm else {
-                invalidTargetSpanCount += 1
-                continue
-            }
-            occurrences[id, default: []].insert(span.start..<span.end)
-        }
-
         var surfaces: [EntityID: String] = [:]
         // Batch within SQLite binding limits and the same save transaction.
         for offset in stride(from: 0, to: targetIds.count, by: 400) {
@@ -67,6 +78,17 @@ public struct GenerationManifest: Codable, Sendable, Equatable {
                 surfaces[id] = TextSanitizer.clean(raw, preserveLineBreaks: false)
             }
         }
+        // Deduplicate identical mapped ranges; they are one occurrence, not multiple exposures.
+        var occurrences: [EntityID: Set<Range<Int>>] = [:]
+        var invalidTargetSpanCount = 0
+        for span in article.spans where span.isTarget {
+            guard let id = span.lemmaId, validTargetSpan(span, in: chars, surfaces: surfaces) else {
+                invalidTargetSpanCount += 1
+                continue
+            }
+            occurrences[id, default: []].insert(span.start..<span.end)
+        }
+
         let targets = targetIds.map { id -> Target in
             let surface = surfaces[id]
             let count = occurrences[id]?.count ?? 0

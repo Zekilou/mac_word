@@ -319,6 +319,40 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertNil(defaults.string(forKey: "settings.llmAPIKey"))
     }
 
+    @MainActor func testReadFailureCannotDeleteCredentialOrSwitchActiveConfig() throws {
+        let store = ReadFailingSecretStore()
+        let settings = AppSettings(defaults: defaults, secrets: store)
+        let config = APIConfig(id: "fixture", name: "Fixture", provider: .openai,
+                               model: "mock", baseURL: "https://example.invalid/v1",
+                               apiKey: "fixture-secret")
+        settings.upsertAPIConfig(config)
+        let original = defaults.data(forKey: "settings.apiConfigs")
+        let key = "settings.apiConfigKey.fixture"
+        store.unavailable = key
+        var stale = try XCTUnwrap(settings.apiConfigs.first { $0.id == "fixture" })
+        XCTAssertFalse(stale.credentialAvailable)
+        XCTAssertEqual(stale.apiKey, "")
+        stale.name = "Changed"
+        settings.upsertAPIConfig(stale)
+        settings.activateAPIConfig(id: "fixture")
+        XCTAssertEqual(defaults.data(forKey: "settings.apiConfigs"), original)
+        XCTAssertEqual(store.inner.secret(for: key), "fixture-secret")
+        XCTAssertEqual(settings.llmAPIKey, "fixture-secret")
+        store.unavailable = nil
+        settings.upsertAPIConfig(stale)
+        XCTAssertEqual(defaults.data(forKey: "settings.apiConfigs"), original)
+        XCTAssertEqual(store.inner.secret(for: key), "fixture-secret")
+        var empty = config
+        empty.apiKey = ""
+        settings.upsertAPIConfig(empty)
+        XCTAssertEqual(store.inner.secret(for: key), "fixture-secret")
+        settings.persistActiveCredential("")
+        XCTAssertEqual(settings.llmAPIKey, "fixture-secret")
+        settings.upsertAPIConfig(empty, clearCredential: true)
+        XCTAssertNil(store.inner.secret(for: key))
+        XCTAssertEqual(settings.llmAPIKey, "")
+    }
+
     @MainActor func testFailedNewCredentialWriteNeverPersistsPlaintext() {
         let settings = AppSettings(defaults: defaults, secrets: RejectingSecretStore())
         let config = APIConfig(id: "new", name: "New", provider: .openai,
@@ -471,7 +505,18 @@ private final class FiredBox: @unchecked Sendable {
 }
 
 private final class RejectingSecretStore: SecretStore {
-    func secret(for key: String) -> String? { nil }
+    func readSecret(for key: String) -> SecretReadResult { .unavailable }
     @discardableResult
     func setSecret(_ value: String?, for key: String) -> Bool { value == nil }
+}
+
+private final class ReadFailingSecretStore: SecretStore, @unchecked Sendable {
+    let inner = InMemorySecretStore()
+    var unavailable: String?
+    func readSecret(for key: String) -> SecretReadResult {
+        key == unavailable ? .unavailable : inner.readSecret(for: key)
+    }
+    func setSecret(_ value: String?, for key: String) -> Bool {
+        inner.setSecret(value, for: key)
+    }
 }

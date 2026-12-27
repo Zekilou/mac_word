@@ -63,7 +63,9 @@ final class AppSettings {
     ///      迁移后必须**删掉** UserDefaults 里的原值，否则明文仍在盘上（等于没修）。
     private func migrateAPIKeyToKeychain() {
         guard let legacy = defaults.string(forKey: Key.llmAPIKey), !legacy.isEmpty else { return }
-        if secrets.secret(for: Key.llmAPIKey) == nil {
+        let prior = secrets.readSecret(for: Key.llmAPIKey)
+        guard prior.isAvailable else { credentialStorageWarning = "钥匙串读取失败，已保留旧凭据。"; return }
+        if prior == .missing {
             guard secrets.setSecret(legacy, for: Key.llmAPIKey),
                   secrets.secret(for: Key.llmAPIKey) == legacy else {
                 credentialStorageWarning = "钥匙串不可用。旧凭据尚未迁移；请恢复钥匙串访问后重新启动。"
@@ -175,15 +177,21 @@ final class AppSettings {
                 ?? defaults.string(forKey: Key.llmAPIKey)
                 ?? ""
         }
-        set {
-            guard secrets.setSecret(newValue.isEmpty ? nil : newValue, for: Key.llmAPIKey),
-                  (secrets.secret(for: Key.llmAPIKey) ?? "") == newValue else {
-                credentialStorageWarning = "钥匙串写入失败，未保存新凭据。"
-                return
-            }
-            defaults.removeObject(forKey: Key.llmAPIKey)
-            bump()
-        }
+        set { _ = replaceActiveCredential(newValue) }
+    }
+
+    // An empty transient generation form is not an explicit delete request.
+    func persistActiveCredential(_ value: String) {
+        guard !value.isEmpty else { return }
+        _ = replaceActiveCredential(value)
+    }
+
+    @discardableResult
+    private func replaceActiveCredential(_ value: String) -> Bool {
+        guard applyCredentialWrites([(Key.llmAPIKey, value.isEmpty ? nil : value)]) else { return false }
+        defaults.removeObject(forKey: Key.llmAPIKey)
+        bump()
+        return true
     }
 
     // MARK: - 进程内模型
@@ -466,7 +474,9 @@ final class AppSettings {
             guard let legacy = item.apiKey, !legacy.isEmpty else { continue }
             let key = apiConfigSecretKey(item.id)
             // If a previous partially completed migration already copied this key, do not overwrite it.
-            if secrets.secret(for: key) == nil {
+            let prior = secrets.readSecret(for: key)
+            guard prior.isAvailable else { credentialStorageWarning = "钥匙串读取失败，已保留旧凭据。"; return false }
+            if prior == .missing {
                 guard secrets.setSecret(legacy, for: key),
                       secrets.secret(for: key) == legacy else {
                     credentialStorageWarning = "钥匙串不可用。旧 API 配置尚未迁移；请恢复钥匙串访问后重新启动。"
@@ -491,55 +501,77 @@ final class AppSettings {
             guard let data = defaults.data(forKey: Key.apiConfigs),
                   let list = try? JSONDecoder().decode([StoredAPIConfig].self, from: data),
                   !list.isEmpty else {
+                let read = secrets.readSecret(for: Key.llmAPIKey)
                 return [APIConfig(
                     id: "default", name: "默认",
                     provider: remoteProvider, model: llmModel,
-                    baseURL: llmBaseURL, apiKey: llmAPIKey)]
+                    baseURL: llmBaseURL, apiKey: read.value ?? defaults.string(forKey: Key.llmAPIKey) ?? "",
+                    credentialAvailable: read.isAvailable)]
             }
             // apiKey can only be present after a failed legacy migration; retain usability without writing it back.
             return list.map { item in
-                APIConfig(id: item.id, name: item.name, provider: item.provider,
+                let read = secrets.readSecret(for: apiConfigSecretKey(item.id))
+                return APIConfig(id: item.id, name: item.name, provider: item.provider,
                           model: item.model, baseURL: item.baseURL,
-                          apiKey: secrets.secret(for: apiConfigSecretKey(item.id)) ?? item.apiKey ?? "",
-                          isThinking: item.isThinking)
+                          apiKey: read.value ?? item.apiKey ?? "",
+                          isThinking: item.isThinking, credentialAvailable: read.isAvailable)
             }
         }
         set { _ = persistAPIConfigs(newValue) }
     }
 
     @discardableResult
-    private func persistAPIConfigs(_ configs: [APIConfig]) -> Bool {
+    private func persistAPIConfigs(_ configs: [APIConfig], clearCredentialIDs: Set<String> = []) -> Bool {
+        guard configs.allSatisfy(\.credentialAvailable) else {
+            credentialStorageWarning = "钥匙串读取失败，未保存配置；请重新打开设置。"
+            return false
+        }
         guard !configs.isEmpty, Set(configs.map(\.id)).count == configs.count,
               migrateAPIConfigKeys(),
               let encoded = try? JSONEncoder().encode(configs.map(StoredAPIConfig.init)) else {
             return false
         }
-
         let previous = (defaults.data(forKey: Key.apiConfigs)
             .flatMap { try? JSONDecoder().decode([StoredAPIConfig].self, from: $0) }) ?? []
         let newIDs = Set(configs.map(\.id))
-        // Stage key mutations before publishing new metadata. Roll back successful mutations on failure.
-        // Keychain and defaults cannot share a real transaction; rollback is deliberately best effort.
-        var changed: [(key: String, old: String?)] = []
-        let writes: [(key: String, value: String?)] = configs.map {
-            (apiConfigSecretKey($0.id), $0.apiKey.isEmpty ? nil : $0.apiKey)
+        // Empty metadata snapshots are not a deletion. Only an explicit clear/remove is.
+        let writes: [(String, String?)] = configs.compactMap { config in
+            if !config.apiKey.isEmpty { return (apiConfigSecretKey(config.id), config.apiKey) }
+            if clearCredentialIDs.contains(config.id) { return (apiConfigSecretKey(config.id), nil) }
+            return nil
         } + previous.filter { !newIDs.contains($0.id) }.map { (apiConfigSecretKey($0.id), nil) }
-        for (key, value) in writes {
-            let old = secrets.secret(for: key)
-            // Even nil → nil asks Keychain to delete: a failed read must not imply the key is absent.
-            if old != nil && old == value { continue }
+        // Read all retained keys too, before changing any setting.
+        guard configs.allSatisfy({ secrets.readSecret(for: apiConfigSecretKey($0.id)).isAvailable }),
+              secrets.readSecret(for: Key.llmAPIKey).isAvailable else {
+            credentialStorageWarning = "钥匙串读取失败，未保存配置。"
+            return false
+        }
+        guard applyCredentialWrites(writes) else { return false }
+        defaults.set(encoded, forKey: Key.apiConfigs)
+        bump()
+        return true
+    }
+
+    private func applyCredentialWrites(_ writes: [(String, String?)]) -> Bool {
+        let snapshots = writes.map { ($0.0, $0.1, secrets.readSecret(for: $0.0)) }
+        guard snapshots.allSatisfy({ $0.2.isAvailable }) else {
+            credentialStorageWarning = "钥匙串读取失败，未修改凭据。"
+            return false
+        }
+        var changed: [(String, SecretReadResult)] = []
+        for (key, value, old) in snapshots {
+            let desired = value.map(SecretReadResult.found) ?? .missing
+            if old == desired { continue }
             let written = secrets.setSecret(value, for: key)
             if written { changed.append((key, old)) }
-            guard written, secrets.secret(for: key) == value else {
-                for change in changed.reversed() {
-                    _ = secrets.setSecret(change.old, for: change.key)
+            guard written, secrets.readSecret(for: key) == desired else {
+                for (changedKey, prior) in changed.reversed() {
+                    _ = secrets.setSecret(prior.value, for: changedKey)
                 }
-                credentialStorageWarning = "钥匙串写入或删除失败，未保存新 API 配置。"
+                credentialStorageWarning = "钥匙串写入或删除失败，未保存新凭据。"
                 return false
             }
         }
-        defaults.set(encoded, forKey: Key.apiConfigs)
-        bump()
         return true
     }
 
@@ -566,14 +598,14 @@ final class AppSettings {
     }
 
     /// 添加或更新一条 API 配置；更新 activeID 指向它，并同步到当前生效字段。
-    func upsertAPIConfig(_ config: APIConfig) {
+    func upsertAPIConfig(_ config: APIConfig, clearCredential: Bool = false) {
         var list = apiConfigs
         if let i = list.firstIndex(where: { $0.id == config.id }) {
             list[i] = config
         } else {
             list.append(config)
         }
-        guard persistAPIConfigs(list) else { return }
+        guard persistAPIConfigs(list, clearCredentialIDs: clearCredential ? [config.id] : []) else { return }
         activateAPIConfig(id: config.id)
     }
 
@@ -583,28 +615,24 @@ final class AppSettings {
         list.removeAll { $0.id == id }
         guard persistAPIConfigs(list) else { return }
         if activeAPIConfigID == id {
-            activeAPIConfigID = list.first?.id
-            syncActiveToFields()
+            if let first = list.first { activateAPIConfig(id: first.id) }
         }
     }
 
     /// 设置当前生效的 API 配置 id，并同步到远端字段（生成页共用）。
     func activateAPIConfig(id: String) {
         guard let config = apiConfigs.first(where: { $0.id == id }) else { return }
+        guard config.credentialAvailable else { credentialStorageWarning = "钥匙串读取失败，未切换配置。"; return }
+        guard replaceActiveCredential(config.apiKey) else { return }
         activeAPIConfigID = id
         remoteProvider = config.provider
         llmModel = config.model
         llmBaseURL = config.baseURL
-        llmAPIKey = config.apiKey
     }
 
     /// 把当前远端字段同步回 active 配置（生成页临时改后写回）。
     func syncActiveToFields() {
-        let config = activeAPIConfig
-        remoteProvider = config.provider
-        llmModel = config.model
-        llmBaseURL = config.baseURL
-        llmAPIKey = config.apiKey
+        activateAPIConfig(id: activeAPIConfig.id)
     }
 
     // MARK: - 工具
@@ -622,14 +650,7 @@ final class AppSettings {
     func reset() {
         // Read metadata IDs before deleting defaults; otherwise per-config Keychain entries are orphaned.
         let ids = apiConfigs.map(\.id)
-        for id in ids {
-            guard secrets.setSecret(nil, for: apiConfigSecretKey(id)) else {
-                credentialStorageWarning = "无法清除钥匙串凭据，未重置设置。"
-                return
-            }
-        }
-        guard secrets.setSecret(nil, for: Key.llmAPIKey) else {
-            credentialStorageWarning = "无法清除钥匙串凭据，未重置设置。"
+        guard applyCredentialWrites(ids.map { (apiConfigSecretKey($0), nil) } + [(Key.llmAPIKey, nil)]) else {
             return
         }
         for key in [Key.generatorTier, Key.remoteProvider, Key.llmModel,
@@ -689,6 +710,8 @@ struct APIConfig: Identifiable, Equatable, Sendable {
     var apiKey: String
     /// 模型是否思考型（nil=未探测，探测后写入；手动覆盖也是改此字段）。
     var isThinking: Bool? = nil
+    /// False means the editor snapshot cannot distinguish missing from unreadable; never save it.
+    var credentialAvailable: Bool = true
 }
 
 // MARK: - 设置枚举

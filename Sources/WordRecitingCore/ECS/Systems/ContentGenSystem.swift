@@ -51,11 +51,11 @@ public struct ContentGenSystem: System {
         // 4. Persist only mapped character ranges that match the final body. Report invalid
         // target spans in the manifest rather than create misleading history highlights.
         let chars = Array(article.body)
-        let requested = Set(context.targetLemmas)
+        let surfaces = manifest.targetSurfaces
         var persistedRanges: [EntityID: Set<Range<Int>>] = [:]
         for (i, span) in article.spans.enumerated() {
             guard let lemmaId = span.lemmaId,
-                  !span.isTarget || (requested.contains(lemmaId) && span.hasLiteralWordBoundaries(in: chars)),
+                  !span.isTarget || GenerationManifest.validTargetSpan(span, in: chars, surfaces: surfaces),
                   span.start >= 0, span.end > span.start, span.end <= chars.count,
                   String(chars[span.start..<span.end]) == span.surfaceForm else { continue }
             guard persistedRanges[lemmaId, default: []].insert(span.start..<span.end).inserted else { continue }

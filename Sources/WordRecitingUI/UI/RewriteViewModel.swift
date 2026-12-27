@@ -88,7 +88,7 @@ final class RewriteViewModel {
         settings.remoteProvider = remoteProvider
         settings.llmModel = llmModel
         settings.llmBaseURL = llmBaseURL
-        settings.llmAPIKey = llmAPIKey
+        settings.persistActiveCredential(llmAPIKey)
     }
 
     /// 应用选中的 API 配置：同步到本地字段 + 设置生效项。
@@ -250,12 +250,15 @@ final class RewriteViewModel {
                 constraints: constraints,
                 graph: world.graph)
             try Task.checkCancellation()
-            try world.run(ContentGenSystem(), context: ContentGenContext(
+            let saveContext = ContentGenContext(
                 article: article, targetLemmas: targetIds,
                 sourceText: source, topic: nil,
-                requestedModel: GenerationModelConfiguration.capture(from: generator)))
-            resultArticle = article
-            let hits = Set(article.spans.filter(\.isTarget).compactMap(\.lemmaId))
+                requestedModel: GenerationModelConfiguration.capture(from: generator))
+            try world.run(ContentGenSystem(), context: saveContext)
+            let readable = GenerationManifest.validatedForReading(article,
+                manifest: try? world.graph.generationManifest(articleId: saveContext.articleID))
+            resultArticle = readable
+            let hits = Set(readable.spans.filter(\.isTarget).compactMap(\.lemmaId))
             omittedTargetWords = targetIds.filter { !hits.contains($0) }.compactMap { surfaces[$0] }
             genStage = nil
             loadHistory()

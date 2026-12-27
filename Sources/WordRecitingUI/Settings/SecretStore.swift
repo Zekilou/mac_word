@@ -5,12 +5,22 @@ import WordRecitingCore
 /// 机密存储抽象：API Key 等敏感值不应落在 UserDefaults（明文 plist）。
 /// @ai: 生产用 Keychain（`KeychainSecretStore`）；测试注入 `InMemorySecretStore`，
 ///      避免单元测试污染真实钥匙串，也避免依赖签名/授权环境。
+enum SecretReadResult: Equatable, Sendable {
+    case found(String), missing, unavailable
+    var value: String? { if case .found(let value) = self { return value }; return nil }
+    var isAvailable: Bool { self != .unavailable }
+}
+
 protocol SecretStore: Sendable {
     /// 读取机密；不存在返回 nil。
-    func secret(for key: String) -> String?
+    func readSecret(for key: String) -> SecretReadResult
     /// 写入机密；value 为 nil 表示删除。
     @discardableResult
     func setSecret(_ value: String?, for key: String) -> Bool
+}
+
+extension SecretStore {
+    func secret(for key: String) -> String? { readSecret(for: key).value }
 }
 
 /// 进程内机密存储（测试用；不落盘）。
@@ -20,9 +30,9 @@ final class InMemorySecretStore: SecretStore, @unchecked Sendable {
 
     init() {}
 
-    func secret(for key: String) -> String? {
+    func readSecret(for key: String) -> SecretReadResult {
         lock.lock(); defer { lock.unlock() }
-        return storage[key]
+        return storage[key].map(SecretReadResult.found) ?? .missing
     }
 
     @discardableResult
@@ -78,16 +88,17 @@ final class KeychainSecretStore: SecretStore, @unchecked Sendable {
         ]
     }
 
-    func secret(for key: String) -> String? {
+    func readSecret(for key: String) -> SecretReadResult {
         var q = query(for: key)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         let status = SecItemCopyMatching(q as CFDictionary, &item)
+        if status == errSecItemNotFound { return .missing }
         guard status == errSecSuccess,
               let data = item as? Data,
-              let text = String(data: data, encoding: .utf8) else { return nil }
-        return text
+              let text = String(data: data, encoding: .utf8) else { return .unavailable }
+        return .found(text)
     }
 
     @discardableResult
