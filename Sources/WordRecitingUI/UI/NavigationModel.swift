@@ -1,15 +1,13 @@
 import Foundation
 import WordRecitingCore
 
-// MARK: - 一级区（首页 / 数据 / 学习 / 设置）
-
-/// 一级导航区：首页 + 三区架构（spec §3.1）。
-/// @ai: 纯导航模型，无业务逻辑；图标供侧边栏展示。
-///      `.home` 无二级子区（`ContentView` 会收折二级栏），是默认落地页。
+/// 用户任务导航；保持原有左右双层竖向列表和创作页的横向滚动骨架。
 enum AppZone: String, CaseIterable, Identifiable, Sendable {
-    case home = "首页"
-    case data = "数据"
-    case learning = "学习"
+    case home = "今天"
+    case learning = "阅读"
+    case review = "复习"
+    case data = "词汇"
+    case progress = "进展"
     case settings = "设置"
 
     var id: String { rawValue }
@@ -17,32 +15,53 @@ enum AppZone: String, CaseIterable, Identifiable, Sendable {
     var icon: String {
         switch self {
         case .home: return "house"
-        case .data: return "tray.full"
-        case .learning: return "graduationcap"
+        case .learning: return "book.closed"
+        case .review: return "rectangle.on.rectangle"
+        case .data: return "text.book.closed"
+        case .progress: return "chart.bar"
         case .settings: return "gearshape"
         }
     }
+
+    /// 显式定义二级入口次序；单入口区域省去空的第二列。
+    var sections: [AppSection] {
+        switch self {
+        case .home: return [.home]
+        case .learning: return [.creation, .reading, .rssSources]
+        case .review: return [.study]
+        case .data: return [.vocabulary, .decks, .dictionary, .synonyms]
+        case .progress: return [.analytics]
+        case .settings: return [.model, .general, .storage, .display]
+        }
+    }
+
+    var defaultSection: AppSection {
+        switch self {
+        case .home: return .home
+        case .learning: return .creation
+        case .review: return .study
+        case .data: return .vocabulary
+        case .progress: return .analytics
+        case .settings: return .model
+        }
+    }
+
+    var showsSectionSidebar: Bool { sections.count > 1 }
 }
 
-// MARK: - 二级子区
+// MARK: - 二级子区（既有页面全部保留）
 
-/// 二级子区：归属某一级区（spec §3.1）。
-/// @ai: rawValue 为中文标题；zone 决定它显示在哪一区；icon 供二级栏展示。
 enum AppSection: String, CaseIterable, Identifiable, Sendable {
-    // 首页
-    case home = "首页"
-    // 数据
+    case home = "今天"
     case decks = "词库"
     case vocabulary = "词汇"
     case synonyms = "同义词"
     case rssSources = "RSS 源"
     case analytics = "分析"
     case dictionary = "词典"
-    // 学习
-    case creation = "创作"
-    case reading = "阅读"
-    case study = "背诵"
-    // 设置
+    case creation = "生成与改写"
+    case reading = "RSS 阅读"
+    case study = "复习"
     case model = "模型"
     case general = "通用"
     case storage = "储存"
@@ -53,8 +72,10 @@ enum AppSection: String, CaseIterable, Identifiable, Sendable {
     var zone: AppZone {
         switch self {
         case .home: return .home
-        case .decks, .vocabulary, .synonyms, .rssSources, .analytics, .dictionary: return .data
-        case .creation, .reading, .study: return .learning
+        case .creation, .reading, .rssSources: return .learning
+        case .study: return .review
+        case .decks, .vocabulary, .synonyms, .dictionary: return .data
+        case .analytics: return .progress
         case .model, .general, .storage, .display: return .settings
         }
     }
