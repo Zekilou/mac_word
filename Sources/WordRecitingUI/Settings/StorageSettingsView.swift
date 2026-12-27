@@ -82,8 +82,8 @@ struct StorageSettingsView: View {
                     }
                     Spacer()
                 }
-                Text("备份生成完整的 .sqlite 快照，可直接替换数据目录里的 db.sqlite 还原。"
-                     + "词汇 CSV 含词形/释义/掌握度，可再导入回来。")
+                Text("SQLite 备份保留完整学习记录。恢复时先退出应用，将当前 db.sqlite、WAL/SHM 一并移至安全位置，再把快照复制为 db.sqlite；不要混用旧伴随文件。"
+                     + "词汇 CSV 用于交流词形和释义；重新导入会建立学习目标，不会恢复掌握度、复习进度或事件历史。")
                     .font(Type.micro)
                     .foregroundStyle(Ink.tertiary)
             }
@@ -207,6 +207,7 @@ struct StorageSettingsView: View {
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
+            try DataExporter.validateDestination(world: world, to: url)
             let csv = try DataExporter.exportVocabularyCSV(world: world)
             try csv.write(to: url, atomically: true, encoding: .utf8)
             statusMessage = "已导出词汇到 \(url.lastPathComponent)"
