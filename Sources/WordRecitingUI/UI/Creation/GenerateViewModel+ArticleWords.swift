@@ -22,30 +22,42 @@ struct ArticleWordToken: Identifiable, Sendable {
 extension GenerateViewModel {
 
     /// 分词 + 匹配目标词 span，构建文章词列表（词块布局数据源）。
-    /// @ai: 词级粒度（字母 + - + '），与初始化段落/RSS 同口径；span 按字符区间重叠匹配。
+    /// @ai: 字面词面身份；已确认目标 span 必须对齐边界，短语作独立阅读单元。
     nonisolated static func makeArticleWords(body: String, spans: [SpanInfo]) -> [ArticleWordToken] {
         let chars = Array(body)
+        func isWordCharacter(_ char: Character) -> Bool {
+            char.isLetter || char == "-" || char == "'" || char == "’"
+        }
+        // Exact boundaries and one non-ambiguous target identity: overlapping parts of a
+        // longer word are not evidence, and a phrase is one lexical interaction.
+        let validTargets = spans.filter { span in
+            span.isTarget && span.lemmaId != nil && span.start >= 0 &&
+            span.start < span.end && span.end <= chars.count &&
+            (span.start == 0 || !isWordCharacter(chars[span.start - 1])) &&
+            (span.end == chars.count || !isWordCharacter(chars[span.end])) &&
+            chars[span.start..<span.end].allSatisfy({ isWordCharacter($0) || $0.isWhitespace }) &&
+            WordNormalizer.surfaceKey(String(chars[span.start..<span.end])) == WordNormalizer.surfaceKey(span.surfaceForm)
+        }
+        let byStart = Dictionary(grouping: validTargets, by: \.start)
         var result: [ArticleWordToken] = []
         var i = 0
         while i < chars.count {
             if chars[i].isLetter {
-                var j = i
-                while j < chars.count, chars[j].isLetter || chars[j] == "-" || chars[j] == "'" { j += 1 }
-                let surface = String(chars[i..<j])
-                var isTarget = false
+                var j = i + 1
+                while j < chars.count, isWordCharacter(chars[j]) { j += 1 }
+                let choices = byStart[i] ?? []
                 var lemmaId: EntityID?
-                for span in spans where span.isTarget {
-                    // 区间重叠：span 覆盖了该词的任何字符即命中
-                    if span.start < j, span.end > i {
-                        isTarget = true
-                        lemmaId = span.lemmaId
-                        break
-                    }
+                if let first = choices.first,
+                   choices.allSatisfy({ $0.lemmaId == first.lemmaId && $0.end == first.end }),
+                   first.end >= j {
+                    j = first.end
+                    lemmaId = first.lemmaId
                 }
+                let surface = String(chars[i..<j])
                 result.append(ArticleWordToken(
                     id: result.count, surface: surface,
-                    lemma: WordNormalizer.normalize(surface.lowercased()),
-                    start: i, end: j, isTarget: isTarget, lemmaId: lemmaId))
+                    lemma: WordNormalizer.surfaceKey(surface),
+                    start: i, end: j, isTarget: lemmaId != nil, lemmaId: lemmaId))
                 i = j
             } else {
                 i += 1
