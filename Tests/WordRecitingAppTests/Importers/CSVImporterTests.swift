@@ -223,4 +223,33 @@ final class CSVImporterTests: XCTestCase {
             // 预期
         }
     }
+
+    func testQuotedMultilineCSVPreservesCRLFAndPhysicalFailureLine() async throws {
+        let csv = "\u{FEFF}lemma,definition\r\nword,\"first, \"\"quote\"\"\r\nsecond\"\r\n,\r\nnext,valid\r\n"
+        let url = try writeCSV(csv)
+        let batch = try await CSVImporter().readNodes(from: url) { _ in }
+        XCTAssertEqual(batch.textComponents.map(\.textA), ["word", "next"])
+        XCTAssertEqual(batch.textComponents.first?.textB, "first, \"quote\"\r\nsecond")
+        XCTAssertEqual(batch.failures.count, 1)
+        XCTAssertEqual(batch.failures.first?.rowIndex, 4)
+    }
+
+    func testDefinitionAliasDoesNotOverrideExplicitBackColumn() async throws {
+        let csv = "lemma,definition,back\nword,alias,preferred\n"
+        let url = try writeCSV(csv)
+        let batch = try await CSVImporter().readNodes(from: url) { _ in }
+        XCTAssertEqual(batch.textComponents.first?.textB, "preferred")
+        XCTAssertTrue(batch.failures.isEmpty)
+    }
+
+    func testUnterminatedQuotedFieldFailsRatherThanSplittingIntoBogusCards() async throws {
+        let url = try writeCSV("lemma,definition\nword,\"first\nnext,second\n")
+        do {
+            _ = try await CSVImporter().readNodes(from: url) { _ in }
+            XCTFail("Expected malformed CSV to throw")
+        } catch CSVImportError.unterminatedQuote(let row) {
+            XCTAssertEqual(row, 2)
+        }
+    }
+
 }

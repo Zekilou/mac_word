@@ -72,6 +72,21 @@ public struct SpanInfo: Sendable, Equatable {
         self.weight = weight
         self.sourceType = sourceType
     }
+
+    /// Target attribution must align to a complete literal word/phrase range.
+    /// Keep geometry shared by reading, persisted highlights and manifest counts.
+    public func hasLiteralWordBoundaries(in chars: [Character]) -> Bool {
+        func isWordCharacter(_ char: Character) -> Bool {
+            char.isLetter || char == "-" || char == "'" || char == "’"
+        }
+        guard start >= 0, start < end, end <= chars.count,
+              (start == 0 || !isWordCharacter(chars[start - 1])),
+              (end == chars.count || !isWordCharacter(chars[end])),
+              chars[start..<end].allSatisfy({ isWordCharacter($0) || $0.isWhitespace })
+        else { return false }
+        return WordNormalizer.surfaceKey(String(chars[start..<end]))
+            == WordNormalizer.surfaceKey(surfaceForm)
+    }
 }
 
 /// 内容生成器协议：造文 / 改写。

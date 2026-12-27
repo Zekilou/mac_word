@@ -253,16 +253,28 @@ final class ImportSystemTests: XCTestCase {
         XCTAssertEqual(Set(defs.map(\.definition)), ["放弃", "舍弃"])
     }
 
-    /// 批次内变体归一：battle 与 battles 合并为同一 Lemma。
-    func testVariantLemmasMergedWithinBatch() throws {
+    func testUnverifiedVariantsDoNotMergeOnFreshImport() throws {
         try world.run(ImportSystem(), context: makeLemmaBatch(
-            deckId: "deck-1", words: [("battle", "a"), ("battles", "b")]))
+            deckId: "deck-1", words: [("physic", "a"), ("physics", "b")]))
+        XCTAssertEqual(try count("SELECT COUNT(*) FROM nodes WHERE kind = 'lemma'"), 2)
+        let physic = try XCTUnwrap(graph.findLemmaId(byTextA: "physic"))
+        let physics = try XCTUnwrap(graph.findLemmaId(byTextA: "physics"))
+        XCTAssertNotEqual(physic, physics)
+    }
 
+    func testHistoricalMergedCardKeepsIdentityOnReimport() throws {
+        // Same legacy card/edge identities already point to one lemma.
+        try world.run(ImportSystem(), context: makeLemmaBatch(
+            deckId: "deck-1", words: [("physic", "a"), ("physic", "b")]))
+        let legacyID = try XCTUnwrap(graph.findLemmaId(byTextA: "physic"))
+        try world.run(ImportSystem(), context: makeLemmaBatch(
+            deckId: "deck-1", words: [("physic", "a"), ("physics", "b")]))
         XCTAssertEqual(try count("SELECT COUNT(*) FROM nodes WHERE kind = 'lemma'"), 1)
-        let lemmaId = try XCTUnwrap(graph.findLemmaId(byTextA: "battle"))
-        XCTAssertEqual(try count(
-            "SELECT COUNT(*) FROM edges WHERE rel_type = 'instantiates' AND dst_id = ?",
-            [lemmaId]), 2)
+        XCTAssertEqual(try count("SELECT COUNT(*) FROM edges WHERE rel_type = 'instantiates' AND dst_id = ?", [legacyID]), 2)
+        // Different deck uses the new exact identity rather than inheriting the historic guess.
+        try world.run(ImportSystem(), context: makeLemmaBatch(
+            deckId: "deck-2", words: [("physics", "b")]))
+        XCTAssertNotEqual(try graph.findLemmaId(byTextA: "physics"), legacyID)
     }
 }
 

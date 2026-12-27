@@ -17,21 +17,32 @@ struct VocabularyListView: View {
                     .padding(.horizontal, Space.page)
                     .padding(.vertical, Space.s)
             }
+            Picker("词汇范围", selection: $vm.pinnedOnly) {
+                Text("已有记录").tag(false)
+                Text("Pin 收藏").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, Space.page)
+            .padding(.vertical, Space.s)
+            .onChange(of: vm.pinnedOnly) { _, _ in vm.filter = ListFilter() }
             // @ai: 统一筛选条。词汇表现在字段齐全（`RecordedLemma` 派生自 `WordCore`），
             //      所以 `.band`（词频）与 `.due`（到期）都能启用——
             //      此前这两个维度因为 DTO 缺字段而「沉默不生效」。
             WordListPane(
-                items: vm.entries,
+                items: vm.visibleEntries,
                 filter: $vm.filter,
-                facets: [.text, .definition, .mark, .band, .belief, .due, .seen, .sort],
+                facets: vm.pinnedOnly
+                    ? [.text, .definition, .mark, .band, .belief, .seen, .sort]
+                    : [.text, .definition, .mark, .band, .belief, .due, .seen, .sort],
                 searchPlaceholder: "搜索词或释义",
                 emptyIcon: "text.book.closed",
-                emptyTitle: "还没有词汇记录",
-                emptyMessage: "在「初始化段落」标记词汇，或阅读 RSS 文章后，这里会列出所有有记录的词。"
+                emptyTitle: vm.pinnedOnly ? "还没有收藏词" : "还没有词汇记录",
+                emptyMessage: vm.pinnedOnly ? "收藏词是你想继续接触的词，不代表你已经学会。" : "在「初始化段落」标记词汇，或阅读 RSS 文章后，这里会列出所有有记录的词。"
             ) { entry in
                 wordRow(entry)
             }
         }
+        .onAppear { vm.reload() }
     }
 
     /// 列表行：状态点 + 词面 + 释义 + 右侧元信息。
@@ -45,6 +56,13 @@ struct VocabularyListView: View {
             definition: e.definition,
             mark: state
         ) {
+            Button { vm.togglePin(e) } label: {
+                Image(systemName: vm.isPinned(e) ? "pin.fill" : "pin")
+                    .foregroundStyle(vm.isPinned(e) ? Color.accentColor : Ink.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(vm.isPinned(e) ? "取消收藏" : "Pin 收藏：之后继续学习")
+            .accessibilityLabel(vm.isPinned(e) ? "取消收藏 \(e.text)" : "收藏 \(e.text)")
             if let belief = e.belief {
                 Text(MasteryPresentation.percentText(belief))
                     .font(Type.mono)

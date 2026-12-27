@@ -72,7 +72,7 @@ public struct UserKnownSystem: System {
     }
 
     /// 记录"出现过"：mastery 不变（无记录保持 0，不判定会/不会），seenCount + 1。
-    private func recordSeen(
+    func recordSeen(
         world: World, db: Database, lemmaId: EntityID, source: String
     ) throws {
         let existing: UserKnownComponent? = try world.registry.fetchComponents(

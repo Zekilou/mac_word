@@ -1,7 +1,7 @@
 import SwiftUI
 import WordRecitingCore
 
-/// 应用主壳：三分栏 —— 一级区（数据/学习/设置，可收折）| 二级子区 | 内容区。
+/// 应用主壳：三分栏 —— 一级任务区（可收折）| 二级子区 | 内容区。
 /// @ai: 严格贴合 spec §3.2/§3.3：禁用原生标题栏、一级栏可折叠、二级联动当前区。
 /// 顶部保留全局活动条（悬浮胶囊形态后续任务替换）。
 public struct ContentView: View {
@@ -11,8 +11,8 @@ public struct ContentView: View {
 
     /// 一级栏宽度（折叠时仅图标）。
     private var zoneWidth: CGFloat { zoneCollapsed ? 48 : 150 }
-    /// 二级栏宽度：首页无二级子区 → 收折为 0。
-    private var sectionWidth: CGFloat { section == .home ? 0 : 140 }
+    /// 单入口区域省去重复的二级导航；多入口区域保留原来的竖向列表。
+    private var sectionWidth: CGFloat { section.zone.showsSectionSidebar ? 140 : 0 }
     /// 内容区左侧留白（一级 + 二级）。
     private var navWidth: CGFloat { zoneWidth + sectionWidth }
 
@@ -82,9 +82,7 @@ public struct ContentView: View {
                     selected: section.zone == z,
                     collapsed: zoneCollapsed
                 ) {
-                    if let first = AppSection.allCases.first(where: { $0.zone == z }) {
-                        section = first
-                    }
+                    if section.zone != z { section = z.defaultSection }
                 }
             }
             // 吃满栏高，保证内容顶部对齐（与二级栏一致），不上下居中
@@ -106,7 +104,7 @@ public struct ContentView: View {
 
     /// 二级栏：背景条从窗口最左延伸到二级栏位置（一级宽+二级宽），
     /// 内容（子区导航项）位于一级栏右侧 140 宽内。
-    /// @ai: 首页（`.home`）没有二级子区，`sectionWidth == 0` → 整栏不渲染。
+    /// 单入口区域 sectionWidth == 0，整栏不渲染。
     @ViewBuilder
     private func sectionSidebar(topInset: CGFloat) -> some View {
         if sectionWidth > 0 {
@@ -114,7 +112,7 @@ public struct ContentView: View {
                 Color.clear
                     .frame(width: zoneWidth)
                 VStack(spacing: Space.xxs) {
-                    ForEach(AppSection.allCases.filter { $0.zone == section.zone }) { s in
+                    ForEach(section.zone.sections) { s in
                         SectionRowButton(s: s, selected: section == s) {
                             section = s
                         }
@@ -141,7 +139,7 @@ public struct ContentView: View {
     private func contentView(topInset: CGFloat) -> some View {
         let navWidth = self.navWidth
         switch section {
-        case .home: appColumn("首页", navWidth, topInset) {
+        case .home: appColumn("今天", navWidth, topInset) {
             HomeView(world: world) { section = $0 }
         }
         case .creation: CreationView(world: world, navLeadingWidth: navWidth, topInset: topInset)
@@ -149,10 +147,10 @@ public struct ContentView: View {
         case .vocabulary: appColumn("词汇", navWidth, topInset) { VocabularyInitView(world: world) }
         case .synonyms: appColumn("同义词", navWidth, topInset) { SynonymManagerView(world: world) }
         case .rssSources: appColumn("RSS 源", navWidth, topInset) { RSSSourceManagerView() }
-        case .analytics: appColumn("分析", navWidth, topInset) { AnalyticsView(world: world) }
+        case .analytics: appColumn("进展", navWidth, topInset) { AnalyticsView(world: world) }
         case .dictionary: appColumn("词典", navWidth, topInset) { SystemDictionaryView(world: world) }
-        case .reading: appColumn("阅读", navWidth, topInset) { ReadingView(world: world) }
-        case .study: appColumn("背诵", navWidth, topInset) { StudyView(world: world) }
+        case .reading: appColumn("RSS 阅读", navWidth, topInset) { ReadingView(world: world) }
+        case .study: appColumn("复习", navWidth, topInset) { StudyView(world: world) }
         case .model: appColumn("模型", navWidth, topInset) { SettingsView() }
         case .general: appColumn("通用", navWidth, topInset) { GeneralSettingsView() }
         case .storage: appColumn("储存", navWidth, topInset) { StorageSettingsView(world: world) }

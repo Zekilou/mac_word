@@ -2,7 +2,7 @@ import Foundation
 import LlamaSwift
 
 /// 进程内 llama.cpp 客户端（LlamaSwift 提供的 llama.cpp C API）。
-/// @ai: LLMClient 协议实现——加载 GGUF 到进程内，零网络推理；采样固定 greedy（忽略 temperature）。
+/// @ai: LLMClient 协议实现——加载 GGUF 到进程内，零网络推理；temperature > 0 使用分布采样，否则 greedy。
 ///      重量操作放 Task.detached 后台执行，避免卡主线程。
 public struct LlamaCPPClient: LLMClient {
     public static let identifier = "llama-cpp"
@@ -31,17 +31,23 @@ public struct LlamaCPPClient: LLMClient {
         let path = modelPath
         let ctx = nCtx
         let threads = nThreads
-        return try await Task.detached(priority: .userInitiated) {
+        try Task.checkCancellation()
+        let worker = Task.detached(priority: .userInitiated) {
             try LlamaEngine.generate(
                 modelPath: path, prompt: prompt,
                 maxTokens: maxTokens, temperature: temperature,
                 nCtx: ctx, nThreads: threads, onToken: onToken)
-        }.value
+        }
+        return try await withTaskCancellationHandler(operation: {
+            let result = try await worker.value
+            try Task.checkCancellation()
+            return result
+        }, onCancel: { worker.cancel() })
     }
 }
 
 /// 进程内推理引擎：封装 llama.cpp C API（llama-model → context → tokenize → decode → sample）。
-/// @ai: 每次调用加载/释放模型（MVP 简单可靠）；模型上下文不跨线程共享。
+/// @ai: 模型通过共享租约复用；推理上下文独立。取消在模型加载或单次 C 解码返回后生效。
 enum LlamaEngine {
 
     /// 进程内推理错误。
@@ -77,8 +83,10 @@ enum LlamaEngine {
         // @ai: 必须走 withSession 租约——旧实现拿裸指针后在闭包外使用，
         //      另一线程切模型 / 退出时 releaseAll() 会 free 掉正在解码的权重（use-after-free）。
         //      闭包内不得把 model/vocab 存到外部。
-        try LlamaModelCache.shared.withSession(for: modelPath) { model, vocab in
-            try generateLocked(
+        try Task.checkCancellation()
+        return try LlamaModelCache.shared.withSession(for: modelPath) { model, vocab in
+            try Task.checkCancellation()
+            return try generateLocked(
                 model: model, vocab: vocab, prompt: prompt, maxTokens: maxTokens,
                 temperature: temperature, nCtx: nCtx, nThreads: nThreads, onToken: onToken)
         }
@@ -140,58 +148,115 @@ enum LlamaEngine {
             chatPrompt = nil
         }
         let promptText = chatPrompt ?? "\(LLMSystemPrompt.articleOnly)\n\n\(prompt)"
-        var promptTokens = [llama_token](repeating: 0, count: 4096)
-        let tokenCount = promptText.withCString { cs in
-            llama_tokenize(vocab, cs, Int32(promptText.utf8.count),
-                           &promptTokens, Int32(promptTokens.count),
-                           chatPrompt == nil, chatPrompt != nil)
+        // Tokenizer reports negative required capacity; never assume 4096 is the maximum.
+        guard promptText.utf8.count <= Int(Int32.max) else { throw InferenceError.tokenizeFailed }
+        try Task.checkCancellation()
+        let capacity = Int(nCtx)
+        let promptTokens = try tokenizePrompt(
+            initialCapacity: min(4096, max(1, capacity)), maximumCapacity: capacity
+        ) { buffer in
+            promptText.withCString { cs in
+                llama_tokenize(vocab, cs, Int32(promptText.utf8.count),
+                    &buffer, Int32(buffer.count), chatPrompt == nil, chatPrompt != nil)
+            }
         }
-        guard tokenCount > 0 else { throw InferenceError.tokenizeFailed }
-        promptTokens = Array(promptTokens[0..<Int(tokenCount)])
+        let outputBudget = try boundedOutputBudget(
+            requested: maxTokens, promptCount: promptTokens.count, capacity: capacity)
 
         // 5. 解码提示词批次（超过 n_batch 时分片，避免 llama.cpp 对超大 batch 直接 abort）
         //    @ai: 自查 pass 会把整篇文章嵌进提示词（>512 token），必须分片解码。
         var promptOffset = 0
         while promptOffset < promptTokens.count {
+            try Task.checkCancellation()
             var chunk = Array(promptTokens[promptOffset..<min(promptOffset + Int(batchSize), promptTokens.count)])
             let batch = llama_batch_get_one(&chunk, Int32(chunk.count))
-            guard llama_decode(ctx, batch) >= 0 else {
-                throw InferenceError.decodeFailed(-1)
-            }
+            let code = llama_decode(ctx, batch)
+            try Task.checkCancellation()
+            guard code == 0 else { throw InferenceError.decodeFailed(code) }
             promptOffset += chunk.count
         }
 
         // 6. 逐 token 生成（每 token 回调一次，供实时进度展示）
         var output = ""
+        var pendingUTF8 = Data()
         var leadingEogSkips = 0
-        for _ in 0..<maxTokens {
+        var generated = 0
+        while generated < outputBudget {
+            try Task.checkCancellation()
             let token = llama_sampler_sample(chain, ctx, -1)
             if llama_vocab_is_eog(vocab, token) {
-                // 开头就 EOG（模型偶发未开始输出）→ 跳过重采；已有输出时 EOG = 正常结束
-                if output.isEmpty && leadingEogSkips < 3 {
+                if output.isEmpty && pendingUTF8.isEmpty && leadingEogSkips < 3 {
                     leadingEogSkips += 1
                     continue
                 }
-                break
+                try Task.checkCancellation()
+                guard pendingUTF8.isEmpty else { throw LLMClientError.incompleteResponse("invalid UTF-8 tail") }
+                guard !output.isEmpty else { throw InferenceError.emptyOutput }
+                return output
             }
-            let piece = piece(for: token, vocab: vocab)
-            output += piece
-            onToken?(piece)
+            generated += 1
+            pendingUTF8.append(contentsOf: try pieceBytes(for: token, vocab: vocab))
+            // Byte-level tokenizers can split a unicode scalar across tokens.
+            if let piece = String(data: pendingUTF8, encoding: .utf8) {
+                pendingUTF8.removeAll(keepingCapacity: true)
+                output += piece
+                try Task.checkCancellation()
+                if !piece.isEmpty { onToken?(piece) }
+            }
+            // No need to decode the final token if we're out of context/output space.
+            if generated == outputBudget { break }
             var nextToken = [token]
             let nextBatch = llama_batch_get_one(&nextToken, 1)
-            if llama_decode(ctx, nextBatch) < 0 { break }
+            let code = llama_decode(ctx, nextBatch)
+            try Task.checkCancellation()
+            guard code == 0 else { throw InferenceError.decodeFailed(code) }
         }
-        guard !output.isEmpty else { throw InferenceError.emptyOutput }
-        return output
+        try Task.checkCancellation()
+        throw LLMClientError.incompleteResponse("length")
     }
 
-    /// token → 文本（UTF-8）。
-    private static func piece(for token: llama_token, vocab: OpaquePointer) -> String {
+    /// Pure budget arithmetic, after exact tokenization of template + system + user.
+    static func boundedOutputBudget(requested: Int, promptCount: Int, capacity: Int) throws -> Int {
+        guard requested > 0 else { throw LLMClientError.incompleteResponse("invalid output budget") }
+        guard promptCount > 0, promptCount < capacity else {
+            throw LLMClientError.contextBudget(prompt: promptCount, capacity: capacity)
+        }
+        return min(requested, capacity - promptCount)
+    }
+
+    /// Tokenizer negative size is a request to grow, not a hard failure.
+    static func tokenizePrompt(
+        initialCapacity: Int, maximumCapacity: Int,
+        tokenizer: (inout [llama_token]) -> Int32
+    ) throws -> [llama_token] {
+        guard initialCapacity > 0, maximumCapacity >= initialCapacity,
+              maximumCapacity <= Int(Int32.max) else { throw InferenceError.tokenizeFailed }
+        var buffer = [llama_token](repeating: 0, count: initialCapacity)
+        var count = tokenizer(&buffer)
+        if count < 0 {
+            let needed = -Int(count)
+            guard needed > buffer.count, needed < maximumCapacity else {
+                throw LLMClientError.contextBudget(prompt: needed, capacity: maximumCapacity)
+            }
+            buffer = [llama_token](repeating: 0, count: needed)
+            count = tokenizer(&buffer)
+        }
+        guard count > 0, Int(count) <= buffer.count else { throw InferenceError.tokenizeFailed }
+        return Array(buffer.prefix(Int(count)))
+    }
+
+    /// Dynamically size token pieces and preserve bytes across token boundaries.
+    private static func pieceBytes(for token: llama_token, vocab: OpaquePointer) throws -> [UInt8] {
         var buf = [CChar](repeating: 0, count: 64)
-        let len = llama_token_to_piece(vocab, token, &buf, Int32(buf.count), 0, false)
-        guard len > 0 else { return "" }
-        let bytes = buf.prefix(Int(len)).map { UInt8(bitPattern: $0) }
-        return String(decoding: bytes, as: UTF8.self)
+        var len = llama_token_to_piece(vocab, token, &buf, Int32(buf.count), 0, false)
+        if len < 0 {
+            let needed = -Int(len)
+            guard needed > buf.count, needed <= 1_048_576 else { throw InferenceError.tokenizeFailed }
+            buf = [CChar](repeating: 0, count: needed)
+            len = llama_token_to_piece(vocab, token, &buf, Int32(buf.count), 0, false)
+        }
+        guard len >= 0, Int(len) <= buf.count else { throw InferenceError.tokenizeFailed }
+        return buf.prefix(Int(len)).map { UInt8(bitPattern: $0) }
     }
 
     // MARK: - Chat template

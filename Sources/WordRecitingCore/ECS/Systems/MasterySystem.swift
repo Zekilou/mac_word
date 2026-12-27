@@ -30,28 +30,30 @@ struct MasterySystem: System {
         }
     }
 
-    /// 重放单个 Lemma 的全部事件（时间升序）→ 写后验。无事件则不写。
+    /// 重放单个 Lemma 的全部事件（时间升序）→ 写后验；无有效证据则移除派生后验。
     private func recompute(world: World, db: Database, lemmaId: EntityID) throws {
-        let events = try world.graph.wordEvents(db, lemmaId: lemmaId, ascending: true)
-        guard !events.isEmpty else { return }
-
+        // Rebuild from all events, not the public timeline's default 5000-row limit.
+        let events = try world.graph.wordEvents(db, lemmaId: lemmaId, ascending: true,
+                                                limit: Int.max)
         let band = try world.graph.lemmaFrequency(db, lemmaId: lemmaId)?.band
         let prior = BKTModel.prior(band: band, parameters: parameters)
-        let distinctRegions = try world.graph.distinctRegionCount(db, lemmaId: lemmaId)
-
-        let stream = events.compactMap { row -> (kind: WordEventKind, trust: Double)? in
-            guard let kind = WordEventKind(rawValue: row.kind) else { return nil }
-            return (kind, row.trust)
+        var projection = BKTEvidenceProjection()
+        for event in events {
+            projection.observe(event, prior: prior, parameters: parameters)
         }
-        let belief = BKTModel.replay(events: stream, prior: prior,
-                                     distinctRegions: distinctRegions,
-                                     parameters: parameters)
+        guard let belief = projection.belief else {
+            // A historical bkt-1 row may have been produced exclusively by automatic
+            // page-open events. Remove only the derived row, preserving raw events,
+            // explicit mastery, cards and schedules.
+            try world.registry.deleteComponent(db, entityId: lemmaId, component: .masteryBelief)
+            return
+        }
 
         try world.registry.upsertComponent(db, MasteryBeliefComponent(
             entityId: lemmaId,
             belief: belief,
-            opportunities: events.count,
-            lastEventAt: events.last?.occurredAt,
+            opportunities: projection.opportunities,
+            lastEventAt: projection.lastEventAt,
             updatedAt: Date(),
             paramsVersion: parameters.version))
     }

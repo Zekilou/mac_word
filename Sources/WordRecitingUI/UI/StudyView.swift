@@ -60,14 +60,14 @@ struct StudyView: View {
                 roundProgress
             }
             Spacer()
-            if vm.hasRatedCurrent {
+            if vm.canUndoRating {
                 Button {
                     vm.undoLastRating()
                 } label: {
                     Label("撤销", systemImage: "arrow.uturn.backward")
                 }
                 .buttonStyle(.plain)
-                .help("回到刚才那张卡（调度已经写库，这里只放回队列）")
+                .help("撤销上次评分与调度，并回到刚才那张卡")
             }
             Button { vm.reload() } label: {
                 Image(systemName: "arrow.clockwise")
@@ -358,7 +358,7 @@ struct StudyView: View {
                 Text("到期卡片已清空。")
                     .font(Type.caption)
                     .foregroundStyle(Ink.secondary)
-                Text("已确认会、或模型高置信的词会自动跳过背诵队列。")
+                Text("已确认会的卡片仍按复习时间安排；暂停的卡片不进入队列。")
                     .font(Type.micro)
                     .foregroundStyle(Ink.tertiary)
             }

@@ -7,6 +7,8 @@ public final class World: @unchecked Sendable {
     public let database: AppDatabase
     public let registry: EntityRegistry
     public let graph: GraphQueries
+    /// Per-world in-memory derived snapshot; validated against the DB writer.
+    let dailyStatProjection = DailyStatProjectionCache()
 
     public init(database: AppDatabase) {
         self.database = database

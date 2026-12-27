@@ -135,7 +135,7 @@ final class VocabularyInitGeneratorTests: XCTestCase {
 
     func testExtractWordsNormalizesAndDedups() {
         let words = VocabularyInitGenerator.extractWords("Abandon abandon battles battle.")
-        XCTAssertEqual(words.map(\.lemma), ["abandon", "battle"])
+        XCTAssertEqual(words.map(\.lemma), ["abandon", "battles", "battle"])
         // 表面形式取首次出现的原文
         XCTAssertEqual(words.first?.surface, "Abandon")
     }

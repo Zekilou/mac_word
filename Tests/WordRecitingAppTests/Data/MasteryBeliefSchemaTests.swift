@@ -16,7 +16,7 @@ final class MasteryBeliefSchemaTests: XCTestCase {
 
     func testComponentIDRawValueAppended() {
         XCTAssertEqual(ComponentID.masteryBelief.rawValue, "mastery_belief")
-        XCTAssertEqual(ComponentID.allCases.last, .masteryBelief)
+        XCTAssertEqual(Array(ComponentID.allCases.suffix(2)), [.masteryBelief, .wordPin])
     }
 
     func testTableExists() throws {

@@ -33,6 +33,13 @@ final class GenerateViewModel {
     var isGenerating = false
     var errorMessage: String?
     var resultArticle: GeneratedArticle?
+    private(set) var resultArticleID: EntityID?
+    /// New presentation identity even when two saved articles have identical text.
+    private(set) var readingSelectionID = UUID()
+    var readingArticleID: EntityID? {
+        guard !isGenerating else { return nil }
+        return resultArticle != nil ? resultArticleID : selectedArticle?.id
+    }
     /// 生成阶段（进度展示）。
     var genStage: GenStage?
     /// 实时流式输出缓冲（生成中显示在内容栏，打字机效果）。
@@ -415,13 +422,9 @@ final class GenerateViewModel {
 
     /// 解析最终目标词列表：勾选集合 ∪ 手动输入。
     func resolveTargets() throws -> [EntityID] {
-        var ids = Array(pickedLemmaIds)
+        var ids = pickedLemmaIds.sorted()
         let manual = RewriteViewModel.parseTargets(targetsText)
-        for m in manual {
-            if let id = try world.graph.findLemmaId(byTextA: m.lowercased()) {
-                ids.append(id)
-            }
-        }
+        ids.append(contentsOf: try ManualTargetResolver.resolve(manual, in: world))
         // 保序去重
         var seen = Set<EntityID>()
         var result: [EntityID] = []
@@ -451,6 +454,7 @@ final class GenerateViewModel {
         isGenerating = true
         errorMessage = nil
         selectedArticle = nil
+        readingSelectionID = UUID()
         genStage = nil
         streamedText = ""
         lastPlan = nil
@@ -505,12 +509,18 @@ final class GenerateViewModel {
                             id: "save", kind: .saving,
                             message: "正在保存…", detail: nil, status: .running)))
                     }
-                    try world.run(ContentGenSystem(), context: ContentGenContext(
+                    try Task.checkCancellation()
+                    let saveContext = ContentGenContext(
                         article: article, targetLemmas: targetIds,
-                        sourceText: topic, topic: topic, mode: .generate))
+                        sourceText: topic, topic: topic, mode: .generate,
+                        requestedModel: GenerationModelConfiguration.capture(from: generator))
+                    try world.run(ContentGenSystem(), context: saveContext)
                     await MainActor.run { [weak self] in
                         guard let self else { return }
+                        self.readingSelectionID = UUID()
+                        self.selectedArticle = nil
                         self.resultArticle = article
+                        self.resultArticleID = saveContext.articleID
                         self.lastPlan = article.plan
                         self.lastStrategy = article.strategy
                         self.lastSkipped = article.skippedWords
@@ -561,7 +571,9 @@ final class GenerateViewModel {
     }
 
     func selectHistory(_ id: EntityID) {
+        readingSelectionID = UUID()
         resultArticle = nil
+        resultArticleID = nil
         do {
             selectedArticle = try world.graph.loadArticle(id: id)
         } catch {

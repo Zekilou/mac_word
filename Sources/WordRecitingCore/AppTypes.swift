@@ -72,6 +72,8 @@ public enum ComponentID: String, Sendable, Codable, CaseIterable {
     case lemmaFrequency = "lemma_frequency"
     /// BKT 后验掌握度概率（挂 Lemma）。
     case masteryBelief = "mastery_belief"
+    /// 主动收藏的词（学习意图，不代表掌握程度或复习结果）。
+    case wordPin = "word_pin"
 }
 
 // MARK: - Rating
@@ -171,8 +173,8 @@ public enum EmbeddingVerification: String, CaseIterable, Identifiable, Codable, 
     public var help: String {
         switch self {
         case .light: return "逐词融入后只查词在不在，不调 LLM 验证语义（少调用，适合本地慢速小模型）"
-        case .standard: return "首次验证语义保真（多一次小调用），后续按存在性规则检查"
-        case .strict: return "每个词融入后都调 LLM 验证语义，最稳但调用最多（适合云端 API / 大模型）"
+        case .standard: return "候选必须通过词形、去重与语义保真验证；失败后重新验证新候选"
+        case .strict: return "逐词融入阶段同标准档：每个有效候选均须确认语义保真（保留既有设置兼容）"
         }
     }
 }

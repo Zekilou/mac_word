@@ -27,9 +27,11 @@ final class RegionWiringTests: XCTestCase {
 
     // MARK: - 主动：复习做题
 
-    func testStudyRateRecordsQuizEvent() throws {
+    func testStudyRateRecordsPromptedSelfReport() throws {
         try makeLemma("L1", "abandon")
         try world.registry.insertNode(id: "C1", kind: .card, createdAt: Date())
+        try world.registry.insertEdge(id: "inst-C1", srcId: "C1", dstId: "L1",
+                                      rel: .instantiates, createdAt: Date())
 
         let vm = StudyViewModel(world: world)
         vm.queue = [CardListItem(cardId: "C1", lemmaId: "L1", text: "abandon", definition: nil, dueAt: nil, intervalDays: nil, reps: nil, mastery: nil, seenCount: 0)]
@@ -37,14 +39,16 @@ final class RegionWiringTests: XCTestCase {
         vm.rate(.good)
 
         XCTAssertEqual(try count(
-            "SELECT COUNT(*) FROM comp_word_event WHERE event_kind = 'quiz_correct'"), 1)
+            "SELECT COUNT(*) FROM comp_word_event WHERE event_kind = 'mark_known' AND trust = 0.6"), 1)
         XCTAssertEqual(try count(
             "SELECT COUNT(*) FROM comp_region WHERE kind = 'study'"), 1)
     }
 
-    func testStudyAgainRecordsQuizWrong() throws {
+    func testStudyAgainRecordsPromptedUnknown() throws {
         try makeLemma("L1", "abandon")
         try world.registry.insertNode(id: "C1", kind: .card, createdAt: Date())
+        try world.registry.insertEdge(id: "inst-C1", srcId: "C1", dstId: "L1",
+                                      rel: .instantiates, createdAt: Date())
 
         let vm = StudyViewModel(world: world)
         vm.queue = [CardListItem(cardId: "C1", lemmaId: "L1", text: "abandon", definition: nil, dueAt: nil, intervalDays: nil, reps: nil, mastery: nil, seenCount: 0)]
@@ -52,7 +56,7 @@ final class RegionWiringTests: XCTestCase {
         vm.rate(.again)
 
         XCTAssertEqual(try count(
-            "SELECT COUNT(*) FROM comp_word_event WHERE event_kind = 'quiz_wrong'"), 1)
+            "SELECT COUNT(*) FROM comp_word_event WHERE event_kind = 'mark_unknown' AND trust = 0.6"), 1)
     }
 
     // MARK: - 主动：词典查词标记
@@ -74,9 +78,8 @@ final class RegionWiringTests: XCTestCase {
         try makeLemma("L1", "abandon")
         let defaults = UserDefaults(suiteName: "test-region-\(UUID())")!
         let vm = RSSViewModel(world: world, store: RSSSourceStore(defaults: defaults))
-        vm.selectedItem = RSSItem(id: "A1", title: "文章", link: "", summary: "",
-                                  content: "", pubDate: nil)
-        vm.presentArticle(text: "We abandon the old plan.")
+        vm.selectArticle(RSSItem(id: "A1", title: "文章", link: "", summary: "",
+                                 content: "We abandon the old plan.", pubDate: nil))
 
         // 正文里每个词都会被 markSeen 建 Lemma，被动 seen 事件数与提取词数一致且 trust = 0。
         XCTAssertGreaterThan(vm.words.count, 0)
@@ -91,8 +94,8 @@ final class RegionWiringTests: XCTestCase {
         try makeLemma("L1", "abandon")
         let defaults = UserDefaults(suiteName: "test-region-\(UUID())")!
         let vm = RSSViewModel(world: world, store: RSSSourceStore(defaults: defaults))
-        vm.selectedItem = RSSItem(id: "A1", title: "文章", link: "", summary: "",
-                                  content: "", pubDate: nil)
+        vm.selectArticle(RSSItem(id: "A1", title: "文章", link: "", summary: "",
+                                 content: "We abandon the old plan.", pubDate: nil))
         vm.toggle(InitWord(surface: "abandon", lemma: "abandon"))
 
         XCTAssertEqual(try count(

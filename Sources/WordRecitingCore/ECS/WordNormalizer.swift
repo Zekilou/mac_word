@@ -2,13 +2,28 @@ import Foundation
 
 /// WordNormalizer：词形归一化工具。
 /// 用途：
-///  - Lemma 全库唯一 key（归一化词形）：battles / battle / battled → "battle"
+///  - 近似匹配候选：battles / battle / battled → "battle"（不作为持久化身份）
 ///  - 剥离 Anki headword 音标 / 词性尾巴：abandon[ə'bændən] → "abandon"
 /// 纯规则后缀剥离，不做词典级屈折还原（WordNet 精确还原属第 2 期）。
-/// @ai: 仅纯词形变化归并到同一 Lemma；独立词条（abandon 动词 vs abandoned 形容词）各自独立。
+/// @ai: 后缀剥离不是词典证据；它不能证明词性、词义或词元相等。
 public enum WordNormalizer {
 
-    /// 归一化为 Lemma key：清洗 → 小写 → 规则后缀剥离。
+    /// Stable literal headword identity. It deliberately does not infer inflection or sense.
+    /// Use this for database identity and learning evidence. A verified target lemma ID
+    /// may override this literal identity; a guessed suffix must never do so.
+    public static func surfaceKey(_ word: String) -> String {
+        displaySurface(word).precomposedStringWithCanonicalMapping.lowercased()
+    }
+
+    /// Keep phrases and original spelling; remove only clear headword annotations.
+    /// A bare final word such as "a" in "take a" is not a part-of-speech annotation.
+    public static func displaySurface(_ word: String) -> String {
+        cleanHeadword(word, allowBarePOS: false)
+    }
+
+    /// Approximate comparison for generated text, not a storage/learning identity.
+    /// Legacy suffix heuristics are retained for candidate matching only.
+    /// 归一化候选：清洗 → 小写 → 规则后缀剥离。
     /// 返回空字符串表示无有效词形（调用方应跳过）。
     public static func normalize(_ word: String) -> String {
         let cleaned = clean(word)
@@ -24,15 +39,20 @@ public enum WordNormalizer {
     ///      与斜杠 `rotate /rou'teit/`（另一批词库）。两者都不是词形的一部分，
     ///      留着会让词频表查不到、选词清单显示脏词面。
     public static func clean(_ word: String) -> String {
-        let trimmed = word.trimmingCharacters(in: .whitespaces)
+        cleanHeadword(word, allowBarePOS: true)
+    }
+
+    private static func cleanHeadword(_ word: String, allowBarePOS: Bool) -> String {
+        let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
         // 剥离 [音标] 尾巴（保留空子序列："[音标]" → 首段为 ""）
         let core = trimmed.split(separator: "[", maxSplits: 1,
                                  omittingEmptySubsequences: false)
             .first.map(String.init) ?? trimmed
-        let parts = core.split(separator: " ").map(String.init)
+        let parts = core.split(whereSeparator: \.isWhitespace).map(String.init)
         // 空格后为词性/简短标记 → 只取主词部分
         if parts.count > 1, let last = parts.last,
-           Self.isPosMark(String(last.lowercased())) {
+           Self.isPosMark(String(last.lowercased())),
+           allowBarePOS || last.hasSuffix(".") || (last.hasPrefix("(") && last.hasSuffix(")")) {
             return parts.dropLast().joined(separator: " ")
         }
         // 斜杠音标尾巴：`rotate /rou'teit/` → `rotate`

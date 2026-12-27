@@ -64,15 +64,16 @@ public final class RSSSourceStore {
     /// 添加用户源（URL 需为 http(s) 有效值）；返回是否成功。
     @discardableResult
     public func addCustom(title: String, urlString: String) -> Bool {
-        guard let url = URL(string: urlString),
-              let scheme = url.scheme,
-              (scheme == "http" || scheme == "https"),
-              url.host != nil else { return false }
+        guard let canonical = RSSArticleIdentity.canonicalFeedURL(urlString),
+              let url = URL(string: canonical),
+              !all.contains(where: {
+                  RSSArticleIdentity.canonicalFeedURL($0.urlString) == canonical
+              }) else { return false }
         let trimmed = title.trimmingCharacters(in: .whitespaces)
         let src = RSSSource(
             id: "custom-\(UUID().uuidString)",
             title: trimmed.isEmpty ? url.host ?? urlString : trimmed,
-            urlString: urlString, builtIn: false)
+            urlString: canonical, builtIn: false)
         all.append(src)
         persist()
         return true
@@ -80,7 +81,7 @@ public final class RSSSourceStore {
 
     /// 删除用户源（内置不可删）。
     public func remove(_ id: String) {
-        all.removeAll { $0.id == id }
+        all.removeAll { $0.id == id && !$0.builtIn }
         persist()
     }
 

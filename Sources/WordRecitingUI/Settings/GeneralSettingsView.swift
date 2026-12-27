@@ -13,6 +13,7 @@ struct GeneralSettingsView: View {
                 schedulingSection
                 generationDefaultsSection
                 wordDefaultsSection
+                section("快速查词") { QuickLookupSettingsView() }
                 aboutSection
             }
             .padding(Space.section)

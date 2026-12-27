@@ -76,36 +76,27 @@ struct AnalyticsView: View {
 
     // MARK: - 词汇量画像（估算）
 
-    /// 覆盖阈值参照：书面文本 95% ≈ 4,000 词族、98% ≈ 8,000–9,000 词族
-    /// （Laufer 1989 / Hu & Nation 2000；Kremmel & Schmitt 2023 指出 98% 并非对所有人可靠）。
-    private static let coverage95Families = 4000
-    private static let coverage98Families = 8500
-
     @ViewBuilder
     private var profileSection: some View {
         // @ai: 「词汇量画像」自己是一个带标题的正文块；下面两张趋势图是**各自独立的
         //      图表单元**（`ChartCard` 已自带 `Section` + `Card`）。所以标题只包住
         //      自己的估算内容，两张图表卡留在标题之外——否则会出现「标题套标题」。
         VStack(alignment: .leading, spacing: Space.l) {
-            Section(title: "词汇量画像", note: "按 BNC/COCA 词族带估算") {
+            Section(title: "词族学习记录", note: "只展示已有证据，不估计整表词汇量") {
                 VStack(alignment: .leading, spacing: Space.m) {
-                    if let p = vm.profile, !p.bands.isEmpty {
+                    if let p = vm.profile, p.observedFamilies > 0 {
                         estimateRow(p)
-                        if let cefr = vm.cefr {
-                            cefrCard(cefr)
-                        }
                         bandChart(p)
-                        coverageHint(p)
                         disclaimer
                     } else {
-                        Text("还没有可估算的数据。")
+                        Text("还没有可映射到词频表的学习证据。")
                             .font(Type.caption).foregroundStyle(Ink.secondary)
                             .padding(.vertical, Space.xs)
                     }
                 }
             }
             if !vm.vocabularyTrend.isEmpty {
-                ChartCard(title: "词汇量趋势", subtitle: "每日收盘估算（词族）") {
+                ChartCard(title: "词族学习信号趋势", subtitle: "每日已有观察的成员平均后验之和") {
                     AnalyticsLineChart(points: vm.vocabularyTrend,
                                        valueFormat: { String(format: "%.0f", $0) },
                                        tint: .accent, height: 140)
@@ -123,38 +114,15 @@ struct AnalyticsView: View {
         }
     }
 
-    /// CEFR 等级条（参考坐标，非硬标准）。
-    private func cefrCard(_ progress: CEFRProgress) -> some View {
-        VStack(alignment: .leading, spacing: Space.m) {
-            HStack(alignment: .firstTextBaseline, spacing: Space.m) {
-                Text(progress.current?.label ?? "—")
-                    .font(Type.displaySmall)
-                Text(progress.current?.title ?? "尚未达到 A1")
-                    .font(Type.caption).foregroundStyle(Ink.secondary)
-                Spacer()
-                if let next = progress.next {
-                    Text("距 \(next.label) 还差约 \(Int(progress.remainingFamilies.rounded())) 个词族")
-                        .font(Type.caption).foregroundStyle(Ink.tertiary)
-                } else {
-                    Text("已达最高等级").font(Type.caption).foregroundStyle(Ink.tertiary)
-                }
-            }
-            AnalyticsLevelBar(segments: [
-                LevelSegment(label: "进度", value: progress.progressToNext, tint: .accent)
-            ], total: 1)
-            InfoHint(text: "CEFR 参照：A1≈500 / A2≈1.5k / B1≈2.5k / B2≈4.5k / C1≈8k / C2≈10k 词族（参考坐标，非硬标准）")
-        }
-    }
-
     private func estimateRow(_ p: VocabularyProfile) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.m) {
-            Text("\(Int(p.estimatedKnownTotal.rounded()))")
+            Text("\(p.observedFamilies)")
                 .font(Type.display)
                 .monospacedDigit()
-            Text("个词族（估算）").font(Type.caption).foregroundStyle(Ink.secondary)
+            Text("个已观测词族").font(Type.caption).foregroundStyle(Ink.secondary)
             if p.totalFamilies > 0 {
-                Text(String(format: "约占词表 %.1f%%",
-                            p.estimatedKnownTotal / Double(p.totalFamilies) * 100))
+                Text(String(format: "采样 %.1f%%",
+                            Double(p.observedFamilies) / Double(p.totalFamilies) * 100))
                     .font(Type.caption).foregroundStyle(Ink.tertiary)
             }
             Spacer()
@@ -173,11 +141,11 @@ struct AnalyticsView: View {
                             Capsule().fill(Color.accentColor.opacity(0.12))
                             Capsule()
                                 .fill(Color.accentColor.opacity(0.75))
-                                .frame(width: geo.size.width * (band.coverage ?? 0))
+                                .frame(width: geo.size.width * (band.sampleCoverage ?? 0))
                         }
                     }
                     .frame(height: 8)
-                    Text(band.coverage.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
+                    Text(band.sampleCoverage.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
                         .font(Type.microEmphasis).monospacedDigit()
                         .foregroundStyle(Ink.secondary)
                         .frame(width: Size.colPercent, alignment: .trailing)
@@ -189,30 +157,8 @@ struct AnalyticsView: View {
         }
     }
 
-    private func coverageHint(_ p: VocabularyProfile) -> some View {
-        let known = p.estimatedKnownTotal
-        return VStack(alignment: .leading, spacing: Space.xs) {
-            Text("覆盖阈值参照（书面文本）").font(Type.captionEmphasis)
-            Text("95% 阅读覆盖 ≈ \(Self.coverage95Families) 词族 · 98% ≈ \(Self.coverage98Families) 词族")
-                .font(Type.micro).foregroundStyle(Ink.secondary)
-            Text(known >= Double(Self.coverage98Families)
-                 ? "按当前估算已达到 98% 覆盖参照线"
-                 : (known >= Double(Self.coverage95Families)
-                    ? "按当前估算已达到 95% 覆盖参照线"
-                    : "距 95% 覆盖参照线还差约 \(Int(Double(Self.coverage95Families) - known)) 个词族"))
-                .font(Type.micro).foregroundStyle(Ink.tertiary)
-        }
-    }
-
-    /// 估算口径说明。
-    /// @ai: 原来是一整段铺在页面底部的文字（「估算 = 已观测词的后验概率之和 + …」），
-    ///      用户每次进分析页都得先读一段算法说明。现在收进问号 tooltip。
     private var disclaimer: some View {
-        InfoHint(text: """
-        估算口径：已观测词的后验概率之和 + 观测充分的词频带（≥\(VocabularyProfileBuilder.minObservedForExtrapolation) 个）按平滑认识率外推；观测不足的带只统计已观测词。
-        \(vm.hasFrequencyTable ? "" : "当前未加载词频表，只统计已观测词。")
-        词频带只是参考坐标，不作硬标准；概率是模型推断值，不是精确测量。
-        """)
+        InfoHint(text: "只统计词频表中有后验证据的词族；同一词族多个词形合并计算。自选词并非代表性测样，不能由此推算全部词汇量、CEFR 或阅读覆盖率。")
     }
 
     // MARK: - 记忆质量（二期）

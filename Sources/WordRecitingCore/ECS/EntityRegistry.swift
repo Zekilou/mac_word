@@ -33,6 +33,7 @@ public final class EntityRegistry: @unchecked Sendable {
         .wordEvent: "comp_word_event",
         .lemmaFrequency: "comp_lemma_frequency",
         .masteryBelief: "comp_mastery_belief",
+        .wordPin: "comp_word_pin",
     ]
 
     init(database: AppDatabase) {
@@ -122,6 +123,12 @@ public final class EntityRegistry: @unchecked Sendable {
     /// upsert 一个组件到对应表（按 entity_id PK，save = update or insert）。
     func upsertComponent<T: PersistableRecord>(_ db: Database, _ component: T) throws {
         try component.save(db)
+    }
+
+    /// Delete only a derived component, not its entity or any event/edge history.
+    func deleteComponent(_ db: Database, entityId: EntityID, component: ComponentID) throws {
+        guard let table = Self.tableNameMap[component] else { return }
+        try db.execute(sql: "DELETE FROM \(table) WHERE entity_id = ?", arguments: [entityId])
     }
 
     /// 从指定 comp_* 表按 entity_id 查一行。

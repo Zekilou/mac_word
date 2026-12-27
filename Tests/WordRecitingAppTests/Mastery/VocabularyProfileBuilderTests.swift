@@ -4,7 +4,7 @@ import XCTest
 
 final class VocabularyProfileBuilderTests: XCTestCase {
 
-    /// 小样本（< minObservedForExtrapolation）不外推，只统计已观测词。
+    /// 小样本不外推，只统计已观测词族。
     func testSmallSampleBandIsNotExtrapolated() {
         let profile = VocabularyProfileBuilder.build(
             bandStats: [BandStat(band: 1, observedCount: 2, sumBelief: 1.8)],
@@ -42,15 +42,15 @@ final class VocabularyProfileBuilderTests: XCTestCase {
         XCTAssertEqual(profile.estimatedKnownTotal, 0, accuracy: 0.0001)
     }
 
-    /// 观测充分时按平滑后的实测率外推（不是 BKT 先验）。
-    func testExtrapolatesUsingSmoothedObservedRate() {
+    /// Larger self-selected samples are not representative either.
+    func testNeverExtrapolatesSelfSelectedObservations() {
         let profile = VocabularyProfileBuilder.build(
             bandStats: [BandStat(band: 1, observedCount: 100, sumBelief: 50)],
             bandFamilyCounts: [1: 200])
 
-        // 平滑率 = 50 / (100 + 10) = 0.4545…；50 + 100 × 0.4545… = 95.4545…
-        XCTAssertEqual(profile.bands[0].estimatedKnownFamilies,
-                       50 + 100 * (50.0 / 110.0), accuracy: 0.0001)
+        XCTAssertEqual(profile.observedSignalTotal, 50, accuracy: 0.0001)
+        XCTAssertEqual(profile.observedFamilies, 100)
+        XCTAssertEqual(profile.bands[0].sampleCoverage ?? -1, 0.5, accuracy: 0.0001)
     }
 
     /// 没有观测的带不贡献任何词汇量（哪怕词表里有 1000 个词族）。
@@ -62,5 +62,33 @@ final class VocabularyProfileBuilderTests: XCTestCase {
         let band2 = try XCTUnwrap(profile.bands.first { $0.band == 2 })
         XCTAssertEqual(band2.estimatedKnownFamilies, 0, accuracy: 0.0001)
         XCTAssertEqual(profile.estimatedKnownTotal, 0.9, accuracy: 0.0001)
+    }
+    func testThirtySelfSelectedKnownWordsDoNotClaimRemaining970Families() {
+        let profile = VocabularyProfileBuilder.build(
+            bandStats: [BandStat(band: 1, observedCount: 30, sumBelief: 30)],
+            bandFamilyCounts: [1: 1000])
+        XCTAssertEqual(profile.observedSignalTotal, 30)
+        XCTAssertEqual(profile.observedFamilies, 30)
+        XCTAssertEqual(profile.bands[0].sampleCoverage ?? 0, 0.03, accuracy: 0.0001)
+    }
+
+    func testFamilyIdentityDedupAndReferenceSourceFiltering() throws {
+        let frequencies: [EntityID: GraphQueries.LemmaFrequencyRow] = [
+            "a": .init(band: 1, freqRank: 25, source: "fixture"),
+            "b": .init(band: 1, freqRank: 25, source: "fixture"),
+            "c": .init(band: 1, freqRank: 42, source: "fixture"),
+            "other": .init(band: 1, freqRank: 43, source: "other-corpus"),
+            "rankless": .init(band: 1, freqRank: 0, source: "fixture"),
+            "no-evidence": .init(band: 2, freqRank: 2001, source: "fixture"),
+        ]
+        let stats = VocabularyProfileBuilder.bandStats(
+            beliefs: ["a": 0.9, "b": 0.1, "c": 1, "other": 1, "rankless": 1, "oov": 1],
+            frequencies: frequencies, source: "fixture")
+        XCTAssertEqual(stats.count, 1)
+        let band = try XCTUnwrap(stats.first)
+        XCTAssertEqual(band.observedCount, 2)
+        XCTAssertEqual(band.sumBelief, 1.5, accuracy: 0.0001)
+        XCTAssertTrue(VocabularyProfileBuilder.bandStats(
+            beliefs: ["a": 0.9], frequencies: frequencies, source: nil).isEmpty)
     }
 }

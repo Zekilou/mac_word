@@ -10,6 +10,23 @@ final class VocabularyListViewModel {
 
     let world: World
     var entries: [GraphQueries.RecordedLemma] = []
+    var pinnedEntries: [GraphQueries.RecordedLemma] = []
+    var pinnedOnly = false
+
+    var visibleEntries: [GraphQueries.RecordedLemma] { pinnedOnly ? pinnedEntries : entries }
+
+    private var pinIDs: Set<EntityID> = []
+
+    func isPinned(_ entry: GraphQueries.RecordedLemma) -> Bool { pinIDs.contains(entry.lemmaID) }
+
+    func togglePin(_ entry: GraphQueries.RecordedLemma) {
+        do {
+            try world.setLemmaPinned(entry.lemmaID, pinned: !isPinned(entry))
+            reload()
+        } catch {
+            errorMessage = "收藏更新失败：\(error)"
+        }
+    }
     /// 统一筛选状态（由 FilterBar 编辑）。
     /// @ai: 旧的 `Filter` / `SortOrder` enum 与内联过滤已删除——
     ///      筛选逻辑收敛到 `ListFilter`，四个列表共用一份判定。
@@ -38,10 +55,19 @@ final class VocabularyListViewModel {
 
     func reload() {
         do {
-            entries = try world.graph.recordedLemmas()
+            let recorded = try world.graph.recordedLemmas()
+            let pinned = try world.graph.pinnedWords()
+            let recordedByID = Dictionary(uniqueKeysWithValues: recorded.map { ($0.lemmaID, $0) })
+            entries = recorded
+            pinIDs = Set(pinned.map(\.lemmaId))
+            pinnedEntries = pinned.map { word in
+                recordedByID[word.lemmaId] ?? GraphQueries.RecordedLemma(word: word, source: nil)
+            }
             errorMessage = nil
         } catch {
             entries = []
+            pinnedEntries = []
+            pinIDs = []
             errorMessage = "加载失败：\(error)"
         }
     }
