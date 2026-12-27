@@ -14,6 +14,7 @@ public protocol LLMClient: Sendable {
     ///   - temperature: 采样温度（0.0 严格 → 1.5 发散）
     func complete(prompt: String, maxTokens: Int, temperature: Double) async throws -> String
     /// 流式生成：逐段回调 onToken，返回完整文本（用于实时进度展示）。
+    /// 回调内容仅为预览；只有成功返回才是完整结果。已发布正文后不得透明重试或拼接另一响应。
     /// @ai: 协议要求 + 默认实现退化为一次性回调完整文本，非流式后端/测试 mock 无需改动。
     func stream(
         prompt: String, maxTokens: Int, temperature: Double,
@@ -28,8 +29,11 @@ extension LLMClient {
         prompt: String, maxTokens: Int, temperature: Double,
         onToken: @escaping @Sendable (String) -> Void
     ) async throws -> String {
+        try Task.checkCancellation()
         let text = try await complete(prompt: prompt, maxTokens: maxTokens, temperature: temperature)
-        if !text.isEmpty { onToken(text) }
+        try Task.checkCancellation()
+        guard !text.isEmpty else { throw LLMClientError.emptyResponse }
+        onToken(text)
         return text
     }
 }
@@ -50,6 +54,8 @@ enum LLMSystemPrompt {
 /// LLM 客户端错误。
 enum LLMClientError: LocalizedError, Sendable {
     case emptyResponse
+    case incompleteResponse(String)
+    case contextBudget(prompt: Int, capacity: Int)
     /// 思考型模型只吐了思考过程、未输出正文（max_tokens 被思考挤占或模型放弃作答）。
     case thinkingOnly
     case httpStatus(Int, String)
@@ -59,6 +65,10 @@ enum LLMClientError: LocalizedError, Sendable {
 
     var errorDescription: String? {
         switch self {
+        case .incompleteResponse(let reason):
+            return "LLM 未完整结束：\(reason)；请重试或调整输出预算。"
+        case .contextBudget(let prompt, let capacity):
+            return "提示词占用 \(prompt) tokens，超过可用上下文 \(capacity) tokens。"
         case .emptyResponse:
             return "LLM 返回了空响应"
         case .thinkingOnly:
