@@ -17,7 +17,7 @@ public struct ContentGenSystem: System {
 
     public func execute(world: World, db: Database, entities: [EntityID], context: ContentGenContext) throws {
         let now = Date()
-        let articleId = "article-\(UUID().uuidString)"
+        let articleId = context.articleID
         let article = context.article
 
         // 1. INSERT ArticleNode
@@ -58,6 +58,9 @@ public struct ContentGenSystem: System {
 
 /// ContentGenSystem 的上下文：生成的文章 + 目标词列表 + 源文（可选）+ 主题（可选）+ 模式。
 public struct ContentGenContext: Sendable {
+    /// Preallocate before save so the UI knows the actual committed identity,
+    /// never guessing by article body or newest history row.
+    public let articleID: EntityID
     public let article: GeneratedArticle
     public let targetLemmas: [EntityID]
     public let sourceText: String?
@@ -66,7 +69,9 @@ public struct ContentGenContext: Sendable {
     public var mode: GenerationMode = .rewrite
 
     public init(article: GeneratedArticle, targetLemmas: [EntityID],
-                sourceText: String?, topic: String?, mode: GenerationMode = .rewrite) {
+                sourceText: String?, topic: String?, mode: GenerationMode = .rewrite,
+                articleID: EntityID = "article-\(UUID().uuidString)") {
+        self.articleID = articleID
         self.article = article
         self.targetLemmas = targetLemmas
         self.sourceText = sourceText
