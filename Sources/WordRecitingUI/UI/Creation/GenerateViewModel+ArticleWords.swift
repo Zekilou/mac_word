@@ -2,8 +2,7 @@ import Foundation
 import SwiftUI
 import WordRecitingCore
 
-/// 造文文章的词 token：surface + 归一 lemma + 是否目标词。
-/// @ai: 词块布局用（每个词一个词块，带全局掌握度状态）；isTarget=true 的词走复习评分交互。
+/// 阅读正文的词 token：原始 surface + 归一 lemma + 是否目标词。目标词只负责强调，阅读动作一致。
 struct ArticleWordToken: Identifiable, Sendable {
     let id: Int
     let surface: String
@@ -65,6 +64,7 @@ extension GenerateViewModel {
         let key = (isGenerating ? "g:" : "i:") + body
         guard key != loadedBodyKey else { return }
         loadedBodyKey = key
+        sessionWordStates.removeAll()
         articleWords = Self.makeArticleWords(body: body, spans: spans)
         guard !isGenerating else { return }
         loadWordMastery()
@@ -95,7 +95,30 @@ extension GenerateViewModel {
         lemmaIdByWord = cache
     }
 
-    /// 词块状态（仅非目标词）：会话覆盖 > 全局掌握度/出现过 > 无记录。
+    /// 正常阅读状态着色使用预加载快照，渲染期间不查询 SQL、不写观察状态。
+    /// 不把目标词强制归到 pending；目标强调与全局掌握度是不同维度。
+    func readingState(for token: ArticleWordToken) -> WordMarkState {
+        guard !isGenerating,
+              let id = token.lemmaId ?? lemmaIdByWord[token.lemma] else { return .pending }
+        return WordMarkState.from(
+            belief: beliefByLemma[id], mastery: masteryByLemma[id],
+            seenCount: seenByLemma[id] ?? 0)
+    }
+
+    /// 用户明确在释义弹窗选择认识/不认识：自报证据，不伪装成无提示回忆。
+    func recordArticleReadingMark(_ token: ArticleWordToken, body: String, known: Bool) throws {
+        guard !isGenerating,
+              (resultArticle?.body ?? selectedArticle?.body ?? body) == body else {
+            throw CocoaError(.userCancelled)
+        }
+        try RegionRecorder(world: world).recordReadingMark(
+            surface: token.surface, lemmaId: token.lemmaId, known: known,
+            region: RegionRef.generate(articleId: body, title: nil))
+        loadWordMastery()
+        prefetchLemmaIds()
+    }
+
+    /// 旧状态交互兼容：会话覆盖 > 全局掌握度/出现过 > 无记录。
     /// @ai: 判定统一走 WordMarkState.from（与初始化段落/RSS 同一口径）；
     ///      流式生成中跳过反查（每 token 一次 SQL 会卡），完成后再上色；
     ///      缓存未命中时惰性反查一次并缓存（预解析路径之外的安全兜底）。
@@ -168,13 +191,11 @@ extension GenerateViewModel {
     private func persistArticleWordState(_ token: ArticleWordToken) {
         guard let known = sessionWordStates[token.lemma] else { return }
         do {
-            try world.run(
-                UserKnownSystem(),
-                context: .batch(words: [(token.lemma, known)], source: "reading"))
-            RegionRecorder(world: world).record(
-                surfaces: [token.lemma], region: currentArticleRegion,
-                kind: known ? .markKnown : .markUnknown, trust: 1.0)
+            try RegionRecorder(world: world).recordReadingMark(
+                surface: token.surface, lemmaId: token.lemmaId, known: known,
+                region: currentArticleRegion)
             loadWordMastery()
+            prefetchLemmaIds()
         } catch {
             errorMessage = "\(error)"
         }

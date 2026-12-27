@@ -205,6 +205,15 @@ public final class RSSViewModel {
 
     /// 词块状态：全局掌握度（会/不会）> 出现过（seen 蓝）> 无记录（灰）。
     /// @ai: RSS 板块无会话暂存，直接以全局状态为准（点击即写库）；判定统一走 WordMarkState.from。
+    /// 查释义本身不写入；仅在共享弹窗明确选择后写自报证据，绝不是闪卡召回。
+    public func recordReadingMark(_ word: InitWord, known: Bool) throws {
+        guard selectedItem != nil, !isFetchingArticle else { throw CocoaError(.userCancelled) }
+        let id = try world.graph.findLemmaId(byTextA: word.lemma)
+        try RegionRecorder(world: world).recordReadingMark(
+            surface: word.surface, lemmaId: id, known: known, region: currentRegion)
+        reloadStates()
+    }
+
     public func markState(for word: InitWord) -> WordMarkState {
         guard let lemmaId = try? world.graph.findLemmaId(byTextA: word.lemma) else {
             return .pending

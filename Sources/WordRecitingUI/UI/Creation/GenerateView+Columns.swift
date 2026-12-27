@@ -81,6 +81,7 @@ extension GenerateView {
                 VStack(alignment: .leading, spacing: Space.m) {
                     deckPicker
                     randomSelector
+                    pinnedPicker
                     if vm.selectedDeckId == nil {
                         Text("先选择一个词库，勾选要背的单词")
                             .font(Type.caption).foregroundStyle(Ink.tertiary)
@@ -123,10 +124,61 @@ extension GenerateView {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
+    /// Pin 只在用户明确选中时加入本次目标集合；不会自动开启复习或造文。
+    private var pinnedPicker: some View {
+        DButton("选择 Pin 词", rank: .secondary, icon: "pin") {
+            do {
+                pinnedCandidates = try vm.world.graph.pinnedWords()
+                showPinned = true
+            } catch { vm.errorMessage = error.localizedDescription }
+        }
+        .popover(isPresented: $showPinned) {
+            VStack(alignment: .leading, spacing: Space.m) {
+                Text("Pin 词").font(Type.heading)
+                if pinnedCandidates.isEmpty {
+                    Text("阅读时 Pin 的词会出现在这里。").font(Type.caption)
+                        .foregroundStyle(Ink.secondary)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: Space.s) {
+                            ForEach(pinnedCandidates) { word in
+                                Button {
+                                    if vm.pickedLemmaIds.contains(word.lemmaId) {
+                                        vm.pickedLemmaIds.remove(word.lemmaId)
+                                    } else {
+                                        vm.pickedLemmaIds.insert(word.lemmaId)
+                                    }
+                                } label: {
+                                    HStack(spacing: Space.s) {
+                                        Image(systemName: vm.pickedLemmaIds.contains(word.lemmaId)
+                                              ? "checkmark.circle.fill" : "circle")
+                                        Text(word.plainText).font(Type.body)
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: Size.articleMax / 2)
+                    DButton("加入全部 Pin 词", rank: .secondary, icon: "plus") {
+                        vm.pickedLemmaIds.formUnion(pinnedCandidates.map(\.lemmaId))
+                        showPinned = false
+                    }
+                }
+            }
+            .padding(Space.l)
+            .frame(width: Size.panePicker)
+        }
+    }
+
     // MARK: 列4 生成过程（260，含结果摘要）
 
     var processColumn: some View {
-        ColumnShell(title: "生成过程") {
+        ColumnShell(title: "生成过程", trailing: {
+            IconButton(icon: "chevron.compact.left", help: "收起生成过程") { showProcess = false }
+        }) {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.m) {
                     if vm.isGenerating {

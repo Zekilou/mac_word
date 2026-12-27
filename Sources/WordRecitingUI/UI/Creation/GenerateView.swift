@@ -11,11 +11,14 @@ struct GenerateView: View {
     /// 顶部安全区高度（标题栏带）：列头从安全区下沿开始，不被标题栏盖住。
     let topInset: CGFloat
     @State var showAdvisor = false
-    @State var tappedToken: ArticleWordToken?
+    @State var showStateColors = false
+    @State var showProcess = false
+    @State var showPinned = false
+    @State var pinnedCandidates: [WordCore] = []
     /// 列3 选词器展开状态（可收起）。
     @State var showPicker = true
     /// 右侧生成历史（抽屉）展开状态。
-    @State var showHistory = true
+    @State var showHistory = false
 
     init(world: World, navLeadingWidth: CGFloat, topInset: CGFloat) {
         self.navLeadingWidth = navLeadingWidth
@@ -26,6 +29,7 @@ struct GenerateView: View {
     var body: some View {
         // Finder 多列：外层横向滚动容器，每列固定宽、内部竖向滚动；
         // 列1 主题 / 列2 生成方式 / 列3 选词器（可收起）/ 列4 生成过程 / 列5 文章
+        ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: true) {
             HStack(spacing: 0) {
                 // 首项占位：初始时第一列起始于导航栏右侧；
@@ -40,9 +44,11 @@ struct GenerateView: View {
                     pickerColumn
                     Rule()
                 }
-                processColumn
-                Rule()
-                articleColumn
+                if showProcess {
+                    processColumn
+                    Rule()
+                }
+                articleColumn.id("readingArticle")
             }
             .frame(maxHeight: .infinity, alignment: .topLeading)
             // 列头从标题栏安全区下沿开始（content 延伸到顶，需手动下移）
@@ -56,12 +62,22 @@ struct GenerateView: View {
             }
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.9), value: showPicker)
+        .animation(.spring(response: 0.32, dampingFraction: 0.9), value: showProcess)
         .animation(.spring(response: 0.32, dampingFraction: 0.9), value: showHistory)
         // 裁剪到内容区边界：右侧抽屉滑入/滑出动画不会盖到左侧全局导航栏
         .clipped()
         .onAppear {
             vm.loadDecks()
             vm.loadHistory()
+        }
+        .onChange(of: vm.isGenerating) { _, generating in
+            if generating { withAnimation { proxy.scrollTo("readingArticle", anchor: .trailing) } }
+        }
+        .onChange(of: vm.selectedArticle?.id) { _, id in
+            guard id != nil else { return }
+            showHistory = false
+            withAnimation { proxy.scrollTo("readingArticle", anchor: .trailing) }
+        }
         }
     }
 
@@ -77,6 +93,10 @@ struct GenerateView: View {
                        help: showPicker ? "收起选词器列" : "展开选词器列") {
                 showPicker.toggle()
             }
+            IconButton(icon: "list.bullet.rectangle",
+                       help: showProcess ? "收起生成过程" : "展开生成过程") {
+                showProcess.toggle()
+            }
             IconButton(icon: "sidebar.right",
                        help: showHistory ? "收起生成历史" : "展开生成历史") {
                 showHistory.toggle()
@@ -89,7 +109,7 @@ struct GenerateView: View {
                     } else if let article = vm.resultArticle {
                         articleFlow(body: article.body, spans: article.spans)
                     } else if let stored = vm.selectedArticle {
-                        articleFlow(body: stored.body, spans: stored.spans)
+                        articleFlow(body: stored.body, spans: stored.spans).id(stored.id)
                     } else {
                         Text("输入主题并选择目标词后，点击「生成文章」。")
                             .foregroundStyle(Ink.secondary)
@@ -104,9 +124,6 @@ struct GenerateView: View {
         // 横向滚动模式下列宽固定（Finder 式）：文章列为阅读舒适宽度
         .frame(width: Size.articleMax)
         .frame(maxHeight: .infinity, alignment: .top)
-        .popover(item: $tappedToken, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) { token in
-            readingPopover(token)
-        }
     }
 
     /// 生成过程中的实时流式输出：随输出实时解析目标词并高亮（与完成后的阅读区同款渲染）。
@@ -124,37 +141,27 @@ struct GenerateView: View {
         }
     }
 
-    /// 阅读区图例：目标词 + 掌握度状态色（全词可点）。
+    /// 默认正常文章正文；目标词强调始终存在，全词状态色按需打开。
     private var legend: some View {
-        HStack(spacing: Space.m) {
-            HStack(spacing: Space.xs) {
-                RoundedRectangle(cornerRadius: Radius.chip).fill(Color.orange).frame(width: Size.cellTiny, height: Size.cellTiny)
-                Text("目标词 · 点看释义")
-                    .font(Type.micro)
+        VStack(alignment: .leading, spacing: Space.s) {
+            HStack(spacing: Space.m) {
+                Text("目标词 · 点击任意词查释义")
+                    .font(Type.micro).foregroundStyle(Ink.secondary)
+                Spacer()
+                Toggle("词汇状态", isOn: $showStateColors)
+                    .toggleStyle(.switch).controlSize(.small).font(Type.caption)
             }
-            HStack(spacing: Space.xs) {
-                RoundedRectangle(cornerRadius: Radius.chip).fill(Color.green).frame(width: Size.cellTiny, height: Size.cellTiny)
-                Text("已会")
-                    .font(Type.micro)
+            if showStateColors { WordMarkLegendView() }
+            if vm.isGenerating {
+                HStack(spacing: Space.s) {
+                    ProgressView().controlSize(.small)
+                    Text(vm.genStage?.label ?? "正在准备")
+                        .font(Type.caption).foregroundStyle(Ink.secondary)
+                    Spacer()
+                    DButton("停止", rank: .secondary, icon: "stop.fill") { vm.stopGenerating() }
+                }
             }
-            HStack(spacing: Space.xs) {
-                RoundedRectangle(cornerRadius: Radius.chip).fill(Color.red).frame(width: Size.cellTiny, height: Size.cellTiny)
-                Text("不会")
-                    .font(Type.micro)
-            }
-            HStack(spacing: Space.xs) {
-                RoundedRectangle(cornerRadius: Radius.chip).fill(Color.blue).frame(width: Size.cellTiny, height: Size.cellTiny)
-                Text("出现过")
-                    .font(Type.micro)
-            }
-            HStack(spacing: Space.xs) {
-                RoundedRectangle(cornerRadius: Radius.chip).fill(Color.gray.opacity(0.4)).frame(width: Size.cellTiny, height: Size.cellTiny)
-                Text("未见 · 点击标记")
-                    .font(Type.micro)
-            }
-            Spacer()
         }
-        .foregroundStyle(Ink.secondary)
     }
 
     // MARK: - 右：历史（overlay 抽屉）
@@ -191,7 +198,10 @@ struct GenerateView: View {
     }
 
     private func historyCard(_ item: ArticleHistoryItem) -> some View {
-        ListRow(selected: vm.selectedArticle?.id == item.id, action: { vm.selectHistory(item.id) }) {
+        ListRow(selected: vm.selectedArticle?.id == item.id, action: {
+            vm.selectHistory(item.id)
+            if vm.selectedArticle != nil { showHistory = false }
+        }) {
             VStack(alignment: .leading, spacing: Space.xs) {
                 Text(item.bodyPreview.isEmpty ? "(空)" : item.bodyPreview)
                     .font(Type.caption)

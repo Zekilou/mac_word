@@ -37,6 +37,14 @@ public struct RegionRecorder: Sendable {
         try world.run(RegionEvidenceSystem(), context: .rssSeen(surfaces: surfaces, region: region))
     }
 
+    /// 用户在正文查词弹窗中明确选择认识/不认识：不是闪卡评分，
+    /// 不创建卡片、不写伪造的 quizCorrect/quizWrong。词元、显式标记、事件与后验同一事务。
+    public func recordReadingMark(surface: String, lemmaId: EntityID? = nil,
+                                  known: Bool, region: RegionRef) throws {
+        try world.run(RegionEvidenceSystem(), context: .readingMark(
+            surface: surface, lemmaId: lemmaId, known: known, region: region))
+    }
+
     /// RSS explicit mastery, high-trust event and posterior commit atomically.
     public func recordRSSMark(lemmaId: EntityID, known: Bool, region: RegionRef) throws {
         try world.run(RegionEvidenceSystem(), context: .rssMark(
@@ -54,6 +62,7 @@ private struct RegionEvidenceSystem: System {
                             trust: Double?, detail: String?)
         case rssSeen(surfaces: [String], region: RegionRef)
         case rssMark(lemmaId: EntityID, known: Bool, region: RegionRef)
+        case readingMark(surface: String, lemmaId: EntityID?, known: Bool, region: RegionRef)
     }
 
     func execute(world: World, db: Database, entities: [EntityID], context: Context) throws {
@@ -80,13 +89,38 @@ private struct RegionEvidenceSystem: System {
             try record(world: world, db: db, ids: newlySeen, region: region,
                        kind: .seen, trust: 0, detail: nil)
         case .rssMark(let id, let known, let region):
-            let op: UserKnownOp = known
-                ? .markKnown(lemmaId: id, source: "rss")
-                : .markUnknown(lemmaId: id, source: "rss")
-            try UserKnownSystem().execute(world: world, db: db, entities: [], context: op)
-            try record(world: world, db: db, ids: [id], region: region,
-                       kind: known ? .markKnown : .markUnknown, trust: 1, detail: nil)
+            try mark(world: world, db: db, id: id, known: known, region: region, source: "rss")
+        case .readingMark(let surface, let lemmaId, let known, let region):
+            guard region.kind == .rss || region.kind == .generate else {
+                throw ReadingMarkError.invalidContext
+            }
+            let source = region.kind == .rss ? "rss" : "reading"
+            let id: EntityID
+            if let lemmaId {
+                guard try world.registry.fetchNode(db, id: lemmaId)?.kind == .lemma else {
+                    throw ReadingMarkError.invalidLemma
+                }
+                id = lemmaId
+            } else {
+                guard WordNormalizer.normalize(surface).contains(where: { $0.isLetter }),
+                      let resolved = try LemmaSystem.findOrCreateLemma(
+                    world: world, db: db,
+                    input: LemmaInput(textA: surface.lowercased(), source: source)
+                ) else { throw ReadingMarkError.invalidLemma }
+                id = resolved
+            }
+            try mark(world: world, db: db, id: id, known: known, region: region, source: source)
         }
+    }
+
+    private func mark(world: World, db: Database, id: EntityID, known: Bool,
+                      region: RegionRef, source: String) throws {
+        let op: UserKnownOp = known
+            ? .markKnown(lemmaId: id, source: source)
+            : .markUnknown(lemmaId: id, source: source)
+        try UserKnownSystem().execute(world: world, db: db, entities: [], context: op)
+        try record(world: world, db: db, ids: [id], region: region,
+                   kind: known ? .markKnown : .markUnknown, trust: 1, detail: nil)
     }
 
     private func record(world: World, db: Database, ids: [EntityID], region: RegionRef,
@@ -96,5 +130,16 @@ private struct RegionEvidenceSystem: System {
             lemmaIds: ids, region: region, kind: kind, trust: trust, detail: detail))
         try MasterySystem().execute(world: world, db: db, entities: [], context: .recompute(
             lemmaIds: ids))
+    }
+}
+
+private enum ReadingMarkError: LocalizedError {
+    case invalidContext
+    case invalidLemma
+    var errorDescription: String? {
+        switch self {
+        case .invalidContext: return "当前内容不是可标记的阅读文章"
+        case .invalidLemma: return "无法解析该阅读词"
+        }
     }
 }
