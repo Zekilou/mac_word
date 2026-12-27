@@ -29,6 +29,7 @@ enum EventTimelinePresenter {
         case .markUnknown: return "标记不会"
         case .quizCorrect: return "答对"
         case .quizWrong: return "答错"
+        case .contextRecallCorrect: return "语境填空匹配"
         }
     }
 

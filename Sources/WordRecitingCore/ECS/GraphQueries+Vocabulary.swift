@@ -172,7 +172,7 @@ extension GraphQueries {
 
     /// 所有有记录的词（mastery > 0 或 seen_count > 0），按最近更新倒序。
     /// @ai: 状态派生统一走 WordMarkState.from(belief:mastery:seenCount:)，保证与词块显示口径一致。
-    public func recordedLemmas() throws -> [RecordedLemma] {
+    public func recordedLemmas(limit: Int? = nil) throws -> [RecordedLemma] {
         try database.dbWriter.read { db in
             // @ai: 复用 `wordCoreColumnsByLemma` / `wordCoreFromByLemma`（唯一词侧连接）——
             //      以前这里手写 JOIN + 两个相关子查询，词频带与代表卡排程根本没查，
@@ -184,7 +184,8 @@ extension GraphQueries {
                 \(Self.wordCoreFromByLemma)
                   AND (k.mastery > 0 OR k.seen_count > 0)
                 ORDER BY k.updated_at DESC, n.id DESC
-                """)
+                LIMIT ?
+                """, arguments: [limit.map { max(0, $0) } ?? -1])
             return rows.map { row in
                 RecordedLemma(word: Self.makeWordCore(row), source: row["source"])
             }

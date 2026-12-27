@@ -27,7 +27,7 @@ public struct BKTParameters: Sendable, Equatable, Codable {
         cdWeight: 0.10,
         cdCap: 5,
         fallbackPrior: 0.30,
-        version: "bkt-2-evidence")
+        version: "bkt-3-context-recall")
 
     public init(baseLearnRate: Double, cdWeight: Double, cdCap: Int,
                 fallbackPrior: Double, version: String) {
@@ -49,6 +49,9 @@ enum BKTModel {
         switch kind {
         case .quizCorrect: return BKTObservation(likelihoodIfKnown: 0.90, likelihoodIfUnknown: 0.15)
         case .quizWrong:   return BKTObservation(likelihoodIfKnown: 0.10, likelihoodIfUnknown: 0.85)
+        // A contextual cloze supplies a cue: exact success is informative, not equivalent
+        // to an independently verified unprompted recall.
+        case .contextRecallCorrect: return BKTObservation(likelihoodIfKnown: 0.85, likelihoodIfUnknown: 0.25)
         case .markKnown:   return BKTObservation(likelihoodIfKnown: 0.95, likelihoodIfUnknown: 0.10)
         case .markUnknown: return BKTObservation(likelihoodIfKnown: 0.08, likelihoodIfUnknown: 0.92)
         case .lookup:      return BKTObservation(likelihoodIfKnown: 0.20, likelihoodIfUnknown: 0.70)

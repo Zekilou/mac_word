@@ -22,7 +22,8 @@ final class RegionTypesTests: XCTestCase {
         XCTAssertEqual(WordEventKind.markUnknown.rawValue, "mark_unknown")
         XCTAssertEqual(WordEventKind.quizCorrect.rawValue, "quiz_correct")
         XCTAssertEqual(WordEventKind.quizWrong.rawValue, "quiz_wrong")
-        XCTAssertEqual(WordEventKind.allCases.count, 6)
+        XCTAssertEqual(WordEventKind.contextRecallCorrect.rawValue, "context_recall_correct")
+        XCTAssertEqual(WordEventKind.allCases.count, 7)
     }
 
     /// 合同铁律：新 case 只能追加到末尾，既有 rawValue 不得变动。

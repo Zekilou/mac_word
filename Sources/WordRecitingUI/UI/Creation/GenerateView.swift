@@ -15,6 +15,14 @@ struct GenerateView: View {
     @State var showProcess = false
     @State var showPinned = false
     @State var pinnedCandidates: [WordCore] = []
+    @State var showRecommendations = false
+    @State var recommendedCandidates: [ContextTargetRecommendation] = []
+    @State var showRecall = false
+    @State var recallPrompt: ContextRecallPrompt?
+    @State var recallSelectionID: UUID?
+    @State var recallAnswer = ""
+    @State var recallResult: ContextRecallResult?
+    @State var recallError: String?
     /// 列3 选词器展开状态（可收起）。
     @State var showPicker = true
     /// 右侧生成历史（抽屉）展开状态。
@@ -71,7 +79,15 @@ struct GenerateView: View {
             vm.loadHistory()
         }
         .onChange(of: vm.isGenerating) { _, generating in
-            if generating { withAnimation { proxy.scrollTo("readingArticle", anchor: .trailing) } }
+            if generating {
+                showRecall = false
+                showRecommendations = false
+                withAnimation { proxy.scrollTo("readingArticle", anchor: .trailing) }
+            }
+        }
+        .onChange(of: vm.readingSelectionID) { _, _ in showRecall = false }
+        .onChange(of: showRecall) { _, visible in
+            if !visible { dismissPendingRecall() }
         }
         .onChange(of: vm.selectedArticle?.id) { _, id in
             guard id != nil else { return }
@@ -148,6 +164,7 @@ struct GenerateView: View {
                 Text("目标词 · 点击任意词查释义")
                     .font(Type.micro).foregroundStyle(Ink.secondary)
                 Spacer()
+                contextualRecallButton
                 Toggle("词汇状态", isOn: $showStateColors)
                     .toggleStyle(.switch).controlSize(.small).font(Type.caption)
             }

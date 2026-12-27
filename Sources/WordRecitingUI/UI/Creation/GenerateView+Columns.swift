@@ -81,6 +81,7 @@ extension GenerateView {
                 VStack(alignment: .leading, spacing: Space.m) {
                     deckPicker
                     randomSelector
+                    adaptiveTargetPicker
                     pinnedPicker
                     if vm.selectedDeckId == nil {
                         Text("先选择一个词库，勾选要背的单词")

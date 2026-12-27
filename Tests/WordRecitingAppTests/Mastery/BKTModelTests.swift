@@ -115,6 +115,6 @@ final class BKTModelTests: XCTestCase {
     }
 
     func testParametersAreVersioned() {
-        XCTAssertEqual(BKTParameters.default.version, "bkt-2-evidence")
+        XCTAssertEqual(BKTParameters.default.version, "bkt-3-context-recall")
     }
 }
