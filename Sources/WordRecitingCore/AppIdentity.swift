@@ -27,7 +27,7 @@ public enum AppIdentity {
 public extension AppIdentity {
     /// 返回 `~/Library/Application Support/<supportDirName>`，保证目录存在。
     /// 若发现 legacy 目录而新目录不存在，则一次性 mv 整个目录（保留数据库与模型）。
-    /// 失败时抛出，由调用方回退到 in-memory。
+    /// 失败时抛出，由启动调用方阻断学习会话并报告持久化错误。
     @discardableResult
     public static func ensureSupportDirectory() throws -> URL {
         let fm = FileManager.default
