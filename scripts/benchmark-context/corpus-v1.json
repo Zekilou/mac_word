@@ -1,0 +1,622 @@
+{
+  "schema_version": 1,
+  "corpus_id": "wic-fixed-context-v1",
+  "description": "Original synthetic English texts and topics, created for comparative local generation evaluation; no personal data.",
+  "groups": [
+    {
+      "id": "g01-market",
+      "category": "common",
+      "topic": "A small Saturday market changes its plan after a sudden rain shower.",
+      "source_text": "Maya planned a small market for Saturday in the school courtyard. At eight o'clock, sudden rain made the outdoor stalls unusable. She offered the library hall as a replacement and asked six sellers to move their tables. Four agreed at once; two asked for more time. The market opened at ten, one hour later than planned. No stall fees were increased.",
+      "targets": [
+        {
+          "id": "g01-market-t1",
+          "surface": "delay",
+          "sense": "to cause something to happen later than planned",
+          "forms": [
+            "delay",
+            "delays",
+            "delayed",
+            "delaying"
+          ]
+        },
+        {
+          "id": "g01-market-t2",
+          "surface": "offer",
+          "sense": "to make something available to someone",
+          "forms": [
+            "offer",
+            "offers",
+            "offered",
+            "offering"
+          ]
+        },
+        {
+          "id": "g01-market-t3",
+          "surface": "replace",
+          "sense": "to use something new instead of something else",
+          "forms": [
+            "replace",
+            "replaces",
+            "replaced",
+            "replacing"
+          ]
+        }
+      ],
+      "required_facts": [
+        "The market was planned for Saturday in the school courtyard.",
+        "Rain at eight made the outdoor stalls unusable.",
+        "The library hall was offered as an alternative; six sellers were asked to move.",
+        "Four agreed immediately and two needed more time.",
+        "The market opened at ten, an hour late; stall fees did not rise."
+      ],
+      "difficulty_goal": "Accessible intermediate English; target words may be challenging, but surrounding language should be clear and natural. Do not infer formal CEFR.",
+      "max_words": 120
+    },
+    {
+      "id": "g02-garden",
+      "category": "common",
+      "topic": "Neighbors share a community garden and plan what to grow during a dry summer.",
+      "source_text": "The neighbors had only one water tank for their garden. After two dry weeks, they agreed to water the young plants each evening and the older trees twice a week. Jules marked each bed and wrote a list of who would help. Nora volunteered on Tuesday and Thursday, but she could not come on Friday. The group kept a small part of the plot empty for seedlings that would arrive next month.",
+      "targets": [
+        {
+          "id": "g02-garden-t1",
+          "surface": "share",
+          "sense": "to use or have something together with others",
+          "forms": [
+            "share",
+            "shares",
+            "shared",
+            "sharing"
+          ]
+        },
+        {
+          "id": "g02-garden-t2",
+          "surface": "agree",
+          "sense": "to have or reach the same opinion or plan",
+          "forms": [
+            "agree",
+            "agrees",
+            "agreed",
+            "agreeing"
+          ]
+        },
+        {
+          "id": "g02-garden-t3",
+          "surface": "volunteer",
+          "sense": "to offer to do a task without being asked or paid",
+          "forms": [
+            "volunteer",
+            "volunteers",
+            "volunteered",
+            "volunteering"
+          ]
+        }
+      ],
+      "required_facts": [
+        "There was one shared water tank and two dry weeks.",
+        "Young plants were to be watered every evening; older trees twice a week.",
+        "Jules marked beds and listed helpers.",
+        "Nora volunteered Tuesday and Thursday, not Friday.",
+        "A small plot was kept empty for seedlings due next month."
+      ],
+      "difficulty_goal": "Accessible intermediate English; target words may be challenging, but surrounding language should be clear and natural. Do not infer formal CEFR.",
+      "max_words": 120
+    },
+    {
+      "id": "g03-library",
+      "category": "common",
+      "topic": "A local library lends repair tools and teaches a newcomer how to use them safely.",
+      "source_text": "The library lent eight tool kits, each with a hammer, a tape measure and a pair of gloves. Leon borrowed one on Monday for three days. The librarian showed him how to check a loose handle and warned him not to use a damaged hammer. Leon returned the kit on Wednesday instead of Thursday, with all three items. The library thanked him and charged no late fee.",
+      "targets": [
+        {
+          "id": "g03-library-t1",
+          "surface": "borrow",
+          "sense": "to take something temporarily with the intention of returning it",
+          "forms": [
+            "borrow",
+            "borrows",
+            "borrowed",
+            "borrowing"
+          ]
+        },
+        {
+          "id": "g03-library-t2",
+          "surface": "warn",
+          "sense": "to tell someone about a possible danger",
+          "forms": [
+            "warn",
+            "warns",
+            "warned",
+            "warning"
+          ]
+        },
+        {
+          "id": "g03-library-t3",
+          "surface": "return",
+          "sense": "to give something borrowed back",
+          "forms": [
+            "return",
+            "returns",
+            "returned",
+            "returning"
+          ]
+        }
+      ],
+      "required_facts": [
+        "The library offered eight kits, each containing hammer, tape measure and gloves.",
+        "Leon borrowed one Monday for three days.",
+        "The librarian showed a loose-handle check and warned against using a damaged hammer.",
+        "Leon returned all three items Wednesday rather than Thursday.",
+        "No late fee was charged."
+      ],
+      "difficulty_goal": "Accessible intermediate English; target words may be challenging, but surrounding language should be clear and natural. Do not infer formal CEFR.",
+      "max_words": 120
+    },
+    {
+      "id": "g04-river",
+      "category": "rare",
+      "topic": "Researchers observe how muddy water and two streams meet after a rainstorm.",
+      "source_text": "Two small streams joined below a stone bridge. After a storm, the eastern stream carried dark soil while the western stream stayed clear. A student measured the water at the meeting point at nine and again at noon. By noon, a thin layer of brown particles had settled in a quiet pool. The student photographed the samples but did not conclude that the water was polluted.",
+      "targets": [
+        {
+          "id": "g04-river-t1",
+          "surface": "confluence",
+          "sense": "the place where two streams or rivers join",
+          "forms": [
+            "confluence",
+            "confluences"
+          ]
+        },
+        {
+          "id": "g04-river-t2",
+          "surface": "sediment",
+          "sense": "small particles that settle from water",
+          "forms": [
+            "sediment",
+            "sediments"
+          ]
+        },
+        {
+          "id": "g04-river-t3",
+          "surface": "turbid",
+          "sense": "cloudy or muddy because of suspended particles",
+          "forms": [
+            "turbid"
+          ]
+        }
+      ],
+      "required_facts": [
+        "Two streams met below a stone bridge.",
+        "After the storm, eastern water was dark and western water clear.",
+        "Measurements were made at nine and noon at the meeting point.",
+        "Brown material settled in a quiet pool by noon.",
+        "Photographs were taken but no conclusion of pollution was drawn."
+      ],
+      "difficulty_goal": "Accessible intermediate English; target words may be challenging, but surrounding language should be clear and natural. Do not infer formal CEFR.",
+      "max_words": 120
+    },
+    {
+      "id": "g05-museum",
+      "category": "rare",
+      "topic": "A volunteer restores a fragile map in a small museum with great care.",
+      "source_text": "A paper map from 1910 had a torn corner and faded blue lines. The museum volunteer examined every small mark under a lamp before handling it. She used a soft brush and worked slowly to avoid further damage. A replacement corner was made from clean paper of the same thickness but was not painted to look original. The map went back into its case the next morning, and the repair was recorded.",
+      "targets": [
+        {
+          "id": "g05-museum-t1",
+          "surface": "meticulous",
+          "sense": "very careful about small details",
+          "forms": [
+            "meticulous",
+            "meticulously"
+          ]
+        },
+        {
+          "id": "g05-museum-t2",
+          "surface": "fragile",
+          "sense": "easily damaged or broken",
+          "forms": [
+            "fragile"
+          ]
+        },
+        {
+          "id": "g05-museum-t3",
+          "surface": "restoration",
+          "sense": "work to repair and preserve an object",
+          "forms": [
+            "restoration",
+            "restorations"
+          ]
+        }
+      ],
+      "required_facts": [
+        "The map dated to 1910, with a torn corner and faded blue lines.",
+        "Every small mark was examined under a lamp before handling.",
+        "A soft brush and slow work avoided further harm.",
+        "Replacement paper matched thickness and was not painted to look original.",
+        "The map was returned next morning and the repair recorded."
+      ],
+      "difficulty_goal": "Accessible intermediate English; target words may be challenging, but surrounding language should be clear and natural. Do not infer formal CEFR.",
+      "max_words": 120
+    },
+    {
+      "id": "g06-power",
+      "category": "rare",
+      "topic": "A small workshop tests a backup power system without disrupting its neighbors.",
+      "source_text": "A workshop installed a battery as a second source of electricity. During the first test, the main supply was cut for only five minutes. The lights and one computer remained on, but the large cutting machine was deliberately turned off. Engineers wrote down the battery charge each minute. After the test they restored the main supply and planned another experiment for next week rather than claiming the system could run all day.",
+      "targets": [
+        {
+          "id": "g06-power-t1",
+          "surface": "redundancy",
+          "sense": "a spare or backup part providing reliability if a primary part fails",
+          "forms": [
+            "redundancy"
+          ]
+        },
+        {
+          "id": "g06-power-t2",
+          "surface": "deliberate",
+          "sense": "intentional, done on purpose",
+          "forms": [
+            "deliberate",
+            "deliberately"
+          ]
+        },
+        {
+          "id": "g06-power-t3",
+          "surface": "contingency",
+          "sense": "a planned response for a possible unexpected event",
+          "forms": [
+            "contingency",
+            "contingencies"
+          ]
+        }
+      ],
+      "required_facts": [
+        "A battery was installed as backup electricity.",
+        "Main supply was cut for exactly five minutes.",
+        "Lights and one computer stayed on; the cutting machine was intentionally off.",
+        "Battery charge was recorded every minute.",
+        "Main supply was restored and another test planned for next week; no all-day claim."
+      ],
+      "difficulty_goal": "Accessible intermediate English; target words may be challenging, but surrounding language should be clear and natural. Do not infer formal CEFR.",
+      "max_words": 120
+    },
+    {
+      "id": "g07-editor",
+      "category": "polysemous",
+      "topic": "An author revises a preliminary manuscript and closes an envelope for a friend.",
+      "source_text": "A writer printed the first unfinished version of her short story on Tuesday. Her friend read it and suggested moving the final scene to the beginning. They agreed to keep the ending unchanged and cut only one paragraph. She put the revised pages in an envelope, closed its flap firmly and wrote the date on the outside. She did not submit the story to a publisher yet.",
+      "targets": [
+        {
+          "id": "g07-editor-t1",
+          "surface": "draft",
+          "sense": "an unfinished version of a piece of writing, not a flow of air",
+          "forms": [
+            "draft",
+            "drafts"
+          ]
+        },
+        {
+          "id": "g07-editor-t2",
+          "surface": "seal",
+          "sense": "to close something firmly, not the marine mammal",
+          "forms": [
+            "seal",
+            "seals",
+            "sealed",
+            "sealing"
+          ]
+        },
+        {
+          "id": "g07-editor-t3",
+          "surface": "revision",
+          "sense": "a change or reworking of written text",
+          "forms": [
+            "revision",
+            "revisions"
+          ]
+        }
+      ],
+      "required_facts": [
+        "An unfinished short story was printed Tuesday.",
+        "The friend suggested moving the final scene to the beginning.",
+        "They agreed to keep the ending and cut one paragraph only.",
+        "Revised pages went into an envelope; flap firmly closed; date outside.",
+        "No publisher submission occurred."
+      ],
+      "difficulty_goal": "Accessible intermediate English; target words may be challenging, but surrounding language should be clear and natural. Do not infer formal CEFR.",
+      "max_words": 120
+    },
+    {
+      "id": "g08-water",
+      "category": "polysemous",
+      "topic": "A kayaker navigates river flow, observes the riverbank, and spots a spring-fed pool.",
+      "source_text": "Kai left the landing at seven in the morning. The river was flowing strongly eastward, so she stayed near the northern edge of the river rather than crossing in the middle. Beyond an old willow, she found a clear pool fed by water that came out of the hillside. She stopped to take a photograph but did not drink the water. She reached the downstream bridge thirty minutes after leaving.",
+      "targets": [
+        {
+          "id": "g08-water-t1",
+          "surface": "current",
+          "sense": "a flow of water, not present-day affairs or electricity",
+          "forms": [
+            "current",
+            "currents"
+          ]
+        },
+        {
+          "id": "g08-water-t2",
+          "surface": "bank",
+          "sense": "the ground at the edge of a river, not a financial institution",
+          "forms": [
+            "bank",
+            "banks"
+          ]
+        },
+        {
+          "id": "g08-water-t3",
+          "surface": "spring",
+          "sense": "a natural place where groundwater comes out, not a season",
+          "forms": [
+            "spring",
+            "springs"
+          ]
+        }
+      ],
+      "required_facts": [
+        "Kai left the landing at seven.",
+        "The river flowed strongly eastward; she stayed near the northern edge.",
+        "Past an old willow she found a clear pool fed from the hillside.",
+        "She photographed but did not drink the water.",
+        "She reached the downstream bridge thirty minutes after leaving."
+      ],
+      "difficulty_goal": "Accessible intermediate English; target words may be challenging, but surrounding language should be clear and natural. Do not infer formal CEFR.",
+      "max_words": 120
+    },
+    {
+      "id": "g09-workshop",
+      "category": "polysemous",
+      "topic": "A carpenter checks a wood panel, a level surface, and a small train of connected gears.",
+      "source_text": "The carpenter chose a flat piece of wood for the top of a small cabinet. She placed it on a table and used a tool to check that it was horizontal before making any marks. In a different corner of the workshop, a model clock had three gears that turned in sequence. She adjusted the first gear, not the third. The cabinet was not assembled that day.",
+      "targets": [
+        {
+          "id": "g09-workshop-t1",
+          "surface": "board",
+          "sense": "a flat piece of wood, not a committee",
+          "forms": [
+            "board",
+            "boards"
+          ]
+        },
+        {
+          "id": "g09-workshop-t2",
+          "surface": "level",
+          "sense": "horizontal or even; not a stage of a game",
+          "forms": [
+            "level"
+          ]
+        },
+        {
+          "id": "g09-workshop-t3",
+          "surface": "train",
+          "sense": "a connected series of mechanical gears, not a vehicle",
+          "forms": [
+            "train",
+            "trains"
+          ]
+        }
+      ],
+      "required_facts": [
+        "A flat wooden panel was selected for a small cabinet top.",
+        "Its horizontal position was checked before making marks.",
+        "A model clock had three gears turning in sequence.",
+        "Only the first gear was adjusted, not the third.",
+        "The cabinet was not assembled that day."
+      ],
+      "difficulty_goal": "Accessible intermediate English; target words may be challenging, but surrounding language should be clear and natural. Do not infer formal CEFR.",
+      "max_words": 120
+    },
+    {
+      "id": "g10-neighbors",
+      "category": "multiword",
+      "topic": "Two neighbors resolve a disagreement over a shared schedule and make room for an unexpected appointment.",
+      "source_text": "Rae wanted the shared washing room on Wednesday, but Lina had already booked it. At first Rae refused to change her plan. After Lina explained that she was caring for an ill relative, Rae accepted a later slot. They reserved twenty minutes on Thursday in case the machine stopped. The caretaker checked the machine and excluded a broken belt as the cause of a previous noise.",
+      "targets": [
+        {
+          "id": "g10-neighbors-t1",
+          "surface": "give in",
+          "sense": "to stop resisting and accept another person's position",
+          "forms": [
+            "give in",
+            "gives in",
+            "gave in",
+            "giving in",
+            "given in"
+          ]
+        },
+        {
+          "id": "g10-neighbors-t2",
+          "surface": "set aside",
+          "sense": "to reserve something such as time for a purpose",
+          "forms": [
+            "set aside",
+            "sets aside",
+            "setting aside"
+          ]
+        },
+        {
+          "id": "g10-neighbors-t3",
+          "surface": "rule out",
+          "sense": "to exclude something as a possibility",
+          "forms": [
+            "rule out",
+            "rules out",
+            "ruled out",
+            "ruling out"
+          ]
+        }
+      ],
+      "required_facts": [
+        "Rae wanted Wednesday but Lina had booked it.",
+        "Rae initially refused and accepted a later slot after Lina explained caring for an ill relative.",
+        "Twenty minutes were reserved on Thursday as backup.",
+        "The caretaker checked the machine.",
+        "A broken belt was excluded as the cause of a previous noise."
+      ],
+      "difficulty_goal": "Accessible intermediate English; target words may be challenging, but surrounding language should be clear and natural. Do not infer formal CEFR.",
+      "max_words": 120
+    },
+    {
+      "id": "g11-club",
+      "category": "multiword",
+      "topic": "A club member begins a new hobby, declines an invitation, and completes a promise.",
+      "source_text": "Amir decided to learn pottery after his birthday in March. His friend invited him to a weekend cycling trip, but he declined because he had promised to finish two bowls for a school fair. He practiced every Wednesday evening for four weeks. On the last Friday he brought both bowls to the fair, as promised. Neither bowl was sold; the school displayed them beside other student work.",
+      "targets": [
+        {
+          "id": "g11-club-t1",
+          "surface": "take up",
+          "sense": "to start doing a hobby or activity",
+          "forms": [
+            "take up",
+            "takes up",
+            "took up",
+            "taking up",
+            "taken up"
+          ]
+        },
+        {
+          "id": "g11-club-t2",
+          "surface": "turn down",
+          "sense": "to decline an invitation or offer",
+          "forms": [
+            "turn down",
+            "turns down",
+            "turned down",
+            "turning down"
+          ]
+        },
+        {
+          "id": "g11-club-t3",
+          "surface": "follow through",
+          "sense": "to carry out something promised or planned",
+          "forms": [
+            "follow through",
+            "follows through",
+            "followed through",
+            "following through"
+          ]
+        }
+      ],
+      "required_facts": [
+        "Amir began pottery after his March birthday.",
+        "He declined a weekend cycling trip due to his promise of two bowls.",
+        "He practiced Wednesday evenings for four weeks.",
+        "He brought both bowls on the last Friday as promised.",
+        "Neither sold, and both were displayed with student work."
+      ],
+      "difficulty_goal": "Accessible intermediate English; target words may be challenging, but surrounding language should be clear and natural. Do not infer formal CEFR.",
+      "max_words": 120
+    },
+    {
+      "id": "g12-station",
+      "category": "multiword",
+      "topic": "A traveler unexpectedly meets an old friend and helps someone collect a parcel for another person.",
+      "source_text": "Nina arrived at the railway station twenty minutes before departure. While waiting, she unexpectedly met an old classmate by the ticket desk. Together they found a parcel label on a bench. A station worker collected the parcel for a passenger who had already left, after checking the owner's written authorization. Nina boarded her train on time. She did not open or take the parcel herself.",
+      "targets": [
+        {
+          "id": "g12-station-t1",
+          "surface": "run into",
+          "sense": "to meet someone unexpectedly",
+          "forms": [
+            "run into",
+            "runs into",
+            "ran into",
+            "running into"
+          ]
+        },
+        {
+          "id": "g12-station-t2",
+          "surface": "come across",
+          "sense": "to find something by chance",
+          "forms": [
+            "come across",
+            "comes across",
+            "came across",
+            "coming across"
+          ]
+        },
+        {
+          "id": "g12-station-t3",
+          "surface": "on behalf of",
+          "sense": "acting for another person's interest or authorization",
+          "forms": [
+            "on behalf of"
+          ]
+        }
+      ],
+      "required_facts": [
+        "Nina arrived twenty minutes before departure.",
+        "She unexpectedly met an old classmate near the ticket desk.",
+        "They found a parcel label on a bench.",
+        "A worker collected the parcel for an absent passenger after verifying written authorization.",
+        "Nina boarded on time without opening or taking the parcel."
+      ],
+      "difficulty_goal": "Accessible intermediate English; target words may be challenging, but surrounding language should be clear and natural. Do not infer formal CEFR.",
+      "max_words": 120
+    }
+  ],
+  "supplemental": [
+    {
+      "id": "s01-long-rewrite",
+      "category": "context-stress",
+      "topic": "A community repair fair with a long, detailed account of its schedule and outcomes.",
+      "source_text": "The community hall had planned a repair fair for Saturday, 14 May. The first notice said the doors would open at nine. On Thursday the caretaker found damp patches near the eastern entrance after heavy rain, and the committee moved the opening to ten. They did not cancel the fair. They also decided that the eastern entrance would stay closed all day, even if the floor became dry, because an electrician still needed to look at a cable near the door. The western entrance remained accessible throughout the event.\n\nThe committee invited twelve volunteers, each with a different skill. Seven could repair small household objects, three could mend clothing, and two could help people with paperwork. They asked visitors to bring no more than one object each. A person who brought a broken radio could wait at the electronics table, while someone with an old jacket could go straight to the mending table. The organizers did not accept large appliances, bicycles with damaged brakes, or medical equipment. A volunteer at the door explained those limits and handed out numbered tickets.\n\nBy eleven, twenty-four people had collected tickets. A woman named Beth brought a lamp that had stopped working. A volunteer found a loose wire, but did not repair it because the plug casing was cracked. Instead, Beth received a note explaining why it was unsafe to test the lamp until a qualified electrician replaced the casing. At another table, a student repaired a torn canvas bag using a patch of blue cloth. The owner had asked for a visible repair rather than one that matched the original fabric, and she was pleased with the blue patch.\n\nAround noon, the hall's internet connection stopped working for twenty minutes. One volunteer wrote visitors' names on a paper sheet so the queue could continue. The committee had prepared that alternative in advance; nobody had to leave or register again. When the connection returned, the organizer entered only the necessary ticket numbers into the computer. She did not enter private explanations of people's repair problems. The paper sheet stayed in a locked drawer until it could be destroyed safely after the fair.\n\nThe committee had promised to set aside a quiet room for visitors who needed a break from noise. Although the main hall became crowded during the afternoon, the quiet room remained open. At three o'clock the caretaker checked the eastern entrance again. The floor was dry, but the cable had not been examined, so the entrance remained shut as planned. At half past four the volunteers stopped accepting new tickets, and the fair officially finished at five.\n\nAt the end of the day the organizers counted forty-one visitors. Thirty-two objects had been repaired or adjusted successfully; nine had been returned with advice instead. The committee had collected no fees, and visitors retained ownership of every object they brought. The organizers wrote a brief report on Monday based on the ticket record, rather than guessing how many repairs succeeded. They agreed to hold another fair in July, but they had not chosen an exact date. They also planned to review whether the entrance restrictions, quiet room and paper queue system should be used again.",
+      "targets": [
+        {
+          "id": "s01-t1",
+          "surface": "contingency",
+          "sense": "a planned response to a possible unexpected disruption",
+          "forms": [
+            "contingency",
+            "contingencies"
+          ]
+        },
+        {
+          "id": "s01-t2",
+          "surface": "set aside",
+          "sense": "to reserve a thing, place, or amount for a particular use",
+          "forms": [
+            "set aside",
+            "sets aside",
+            "setting aside"
+          ]
+        },
+        {
+          "id": "s01-t3",
+          "surface": "draft",
+          "sense": "a preliminary version of a written report; do not invent a publication or claim it was final",
+          "forms": [
+            "draft",
+            "drafts",
+            "drafted",
+            "drafting"
+          ]
+        }
+      ],
+      "required_facts": [
+        "Saturday 14 May, opening delayed from nine to ten after damp floor; not cancelled.",
+        "Eastern entrance closed all day pending electrician check; western entrance accessible.",
+        "Twelve volunteers: seven small-object, three clothing, two paperwork; one object per visitor; excluded large appliances, unsafe bicycles and medical equipment.",
+        "Twenty-four tickets by eleven; Beth's cracked plug casing was not repaired or tested.",
+        "Student repaired a canvas bag with visible blue patch as owner requested.",
+        "Internet outage lasted twenty minutes around noon; backup paper queue avoided leaving or registering again.",
+        "Only needed ticket numbers entered after restore; no private explanations; paper locked pending destruction.",
+        "Quiet room remained open; at three dry eastern floor remained closed because cable unchecked.",
+        "Tickets stopped at 4:30; event finished at five.",
+        "Forty-one visitors, thirty-two successful repair/adjustments, nine returned with advice; no fees, ownership unchanged.",
+        "Report written Monday from ticket records; new fair planned for July without exact date."
+      ],
+      "difficulty_goal": "Accessible intermediate English; preserve the detailed sequence, numbers and negative constraints. Extra source length intentionally stresses context handling.",
+      "max_words": 600
+    }
+  ]
+}
