@@ -27,7 +27,8 @@ final class DailyStatRecorderTests: XCTestCase {
             entityId: id, textA: id, textB: nil, language: nil))
         if let band {
             try world.registry.upsertComponent(LemmaFrequencyComponent(
-                entityId: id, band: band, freqRank: 1, source: "test"))
+                entityId: id, band: band, freqRank: 1,
+                source: try XCTUnwrap(WordFrequency.bundled?.sourceName)))
         }
     }
 
@@ -260,5 +261,20 @@ final class DailyStatRecorderTests: XCTestCase {
         let stat = try XCTUnwrap(try rebuild(today: day(2026, 1, 1)).last)
 
         XCTAssertGreaterThan(stat.estimatedFamilies ?? 0, 0.8)
+    }
+    func testDailyAndLiveProfileCountSameFamilyOnlyOnce() throws {
+        let now = day(2026, 1, 1)
+        try seedLemma("family-a", band: 2)
+        try seedLemma("family-b", band: 2)
+        try insertEvent("a", lemma: "family-a", kind: .markKnown, trust: 1, at: now)
+        try insertEvent("b", lemma: "family-b", kind: .markUnknown, trust: 1, at: now)
+        try world.run(MasterySystem(), context: .recomputeAll)
+        let live = VocabularyProfileBuilder.build(
+            bandStats: try world.graph.masteryByBand(),
+            bandFamilyCounts: WordFrequency.bundled?.bandFamilyCounts ?? [:])
+        let day = try XCTUnwrap(rebuild(today: now).last)
+        XCTAssertEqual(live.observedFamilies, 1)
+        XCTAssertEqual(day.estimatedFamilies ?? -1, live.observedSignalTotal, accuracy: 0.0001)
+        XCTAssertLessThanOrEqual(live.observedSignalTotal, 1)
     }
 }

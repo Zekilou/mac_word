@@ -4,9 +4,9 @@ import Foundation
 public struct BandStat: Sendable, Equatable {
     /// 词频带：1 = 最高频 1k 带 … 25 = 25k 带；0 = 表外。
     public let band: Int
-    /// 该带内已观测（有事件）的词族数。
+    /// 已观测且有后验的唯一词族数（不是 lemma 数）。
     public let observedCount: Int
-    /// 该带内已观测词的后验概率之和。
+    /// 已观测词族的成员平均后验之和；不是全词族掌握率。
     public let sumBelief: Double
 
     public init(band: Int, observedCount: Int, sumBelief: Double) {
@@ -34,18 +34,27 @@ public struct BandCoverage: Sendable, Equatable, Identifiable {
         self.estimatedKnownFamilies = estimatedKnownFamilies
     }
 
-    /// 覆盖率（估算认识 / 总词族）；总词族为 0 时 nil。
+    /// Legacy name: observed posterior mass / reference size, not reading coverage.
     public var coverage: Double? {
         guard totalFamilies > 0 else { return nil }
-        return min(1, estimatedKnownFamilies / Double(totalFamilies))
+        return min(1, max(0, estimatedKnownFamilies / Double(totalFamilies)))
+    }
+
+    /// Fraction of reference families with any learner evidence, not recognition accuracy.
+    public var sampleCoverage: Double? {
+        guard totalFamilies > 0 else { return nil }
+        return min(1, Double(observedFamilies) / Double(totalFamilies))
     }
 }
 
-/// 词汇量画像。
+/// Observed vocabulary evidence, not a population vocabulary-size estimate.
 public struct VocabularyProfile: Sendable, Equatable {
     public let bands: [BandCoverage]
     public let estimatedKnownTotal: Double
     public let totalFamilies: Int
+    public var observedFamilies: Int { bands.reduce(0) { $0 + $1.observedFamilies } }
+    /// Compatibility alias of estimatedKnownTotal; current meaning is observed signal only.
+    public var observedSignalTotal: Double { estimatedKnownTotal }
 
     public init(bands: [BandCoverage], estimatedKnownTotal: Double, totalFamilies: Int) {
         self.bands = bands
@@ -54,29 +63,57 @@ public struct VocabularyProfile: Sendable, Equatable {
     }
 }
 
-/// 画像构建（纯函数，可单测）。
-/// @ai: 外推规则（v2）：
-///   - 只统计已观测词的后验之和；
-///   - 仅当该带观测数 ≥ `minObservedForExtrapolation` 时才把未观测词按**平滑后的实测认识率**外推
-///     （rate = sumBelief / (observed + rateSmoothing)），否则该带不外推；
-///   - 完全没有观测的带贡献 0。
-///   旧版按 `BKTModel.prior` 外推，会把 25000 词族 × 先验质量堆成 ~12.5k 的虚高估计；
-///   直接按实测率外推也会被「只收藏自己认识的词」的选择偏差拉爆（14 个观测 × 1000 词族）。
+/// Reports only the supported observations. Self-selected reading, lookup and
+/// study words are not a representative sample, regardless of the sample size.
+/// Do not extrapolate these data to population vocabulary size, CEFR, or text coverage.
 public enum VocabularyProfileBuilder {
+    private struct FamilyKey: Hashable {
+        let band: Int
+        let rank: Int
+    }
 
-    /// 外推所需的最小观测样本（低于此认为证据不足，只统计已观测词）。
-    public static let minObservedForExtrapolation = 30
-    /// 认识率的平滑伪计数（避免小样本「全对」直接铺满整带）。
-    public static let rateSmoothing = 10.0
+    /// Group observations by the actual reference family identity. A family with
+    /// multiple observed member lemmas contributes once, with mean member belief.
+    /// Mean member belief is a descriptive score, not a calibrated family mastery probability.
+    /// Unmapped / rank-zero / other-source lemmas cannot be counted in this reference.
+    static func bandStats(
+        beliefs: [EntityID: Double],
+        frequencies: [EntityID: GraphQueries.LemmaFrequencyRow],
+        source: String?
+    ) -> [BandStat] {
+        guard let source else { return [] }
+        var family: [FamilyKey: (count: Int, sum: Double)] = [:]
+        for (lemmaId, belief) in beliefs {
+            guard let frequency = frequencies[lemmaId],
+                  frequency.source == source, frequency.band > 0, frequency.freqRank > 0,
+                  belief.isFinite, (0...1).contains(belief) else { continue }
+            let key = FamilyKey(band: frequency.band, rank: frequency.freqRank)
+            var entry = family[key] ?? (count: 0, sum: 0)
+            entry.count += 1
+            entry.sum += belief
+            family[key] = entry
+        }
+        var bands: [Int: (count: Int, sum: Double)] = [:]
+        for (key, value) in family {
+            var entry = bands[key.band] ?? (count: 0, sum: 0)
+            entry.count += 1
+            entry.sum += value.sum / Double(value.count)
+            bands[key.band] = entry
+        }
+        return bands.keys.sorted().map { band in
+            let entry = bands[band]!
+            return BandStat(band: band, observedCount: entry.count, sumBelief: entry.sum)
+        }
+    }
 
     public static func build(bandStats: [BandStat],
-                      bandFamilyCounts: [Int: Int]) -> VocabularyProfile {
+                             bandFamilyCounts: [Int: Int]) -> VocabularyProfile {
         let observedByBand = Dictionary(
             uniqueKeysWithValues: bandStats.map { ($0.band, $0) })
         let allBands = Set(observedByBand.keys).union(bandFamilyCounts.keys).sorted()
 
         var coverage: [BandCoverage] = []
-        var estimatedTotal = 0.0
+        var observedSignal = 0.0
         var totalFamilies = 0
 
         for band in allBands {
@@ -85,26 +122,19 @@ public enum VocabularyProfileBuilder {
             let observed = stat?.observedCount ?? 0
             let sumBelief = stat?.sumBelief ?? 0
             let meanBelief = observed > 0 ? sumBelief / Double(observed) : 0
-            let unobserved = max(0, total - observed)
-
-            var estimated = sumBelief
-            if observed >= minObservedForExtrapolation, unobserved > 0 {
-                let rate = sumBelief / (Double(observed) + rateSmoothing)
-                estimated += Double(unobserved) * rate
-            }
 
             coverage.append(BandCoverage(
                 band: band,
                 totalFamilies: total,
                 observedFamilies: observed,
                 meanBelief: meanBelief,
-                estimatedKnownFamilies: estimated))
-            estimatedTotal += estimated
+                estimatedKnownFamilies: sumBelief))
+            observedSignal += sumBelief
             totalFamilies += total
         }
 
         return VocabularyProfile(bands: coverage,
-                                 estimatedKnownTotal: estimatedTotal,
+                                 estimatedKnownTotal: observedSignal,
                                  totalFamilies: totalFamilies)
     }
 }

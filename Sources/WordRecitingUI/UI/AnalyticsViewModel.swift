@@ -16,7 +16,7 @@ final class AnalyticsViewModel {
     var weakLemmas: [WeakLemmaStat] = []
     /// 概率档位分布。
     var distribution: GraphQueries.MasteryDistribution?
-    /// 词汇量画像（估算）。
+    /// 已观测词族的描述性证据。
     var profile: VocabularyProfile?
     /// 内置词频表是否已加载。
     var hasFrequencyTable = false
@@ -56,7 +56,7 @@ final class AnalyticsViewModel {
     // MARK: - 能力画像（三期）
 
     private(set) var cefr: CEFRProgress?
-    /// 每日收盘词汇量估算趋势（词族）。
+    /// 每日收盘已观测词族信号。
     private(set) var vocabularyTrend: [ChartPoint] = []
     /// 掌握度分布趋势（最近 30 天堆叠段）。
     private(set) var masteryTrend: [ChartSegment] = []
@@ -136,9 +136,9 @@ final class AnalyticsViewModel {
         peakDay = ForecastBuilder.peak(forecast)
     }
 
-    /// 能力画像：CEFR 映射 + 词汇量趋势 + 掌握度分布趋势。
+    /// 自选词无法作 CEFR 判定；保留描述性观测趋势。
     private func loadAbility() {
-        cefr = profile.map { CEFRMapper.progress(families: $0.estimatedKnownTotal) }
+        cefr = nil // A representative assessment is not available.
         vocabularyTrend = dailyStats.points(ifPresent: { $0.estimatedFamilies })
         masteryTrend = StackedBarBuilder.tierSegments(Array(dailyStats.suffix(30)))
     }

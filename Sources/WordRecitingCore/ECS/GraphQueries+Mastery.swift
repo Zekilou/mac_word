@@ -69,23 +69,16 @@ extension GraphQueries {
         }
     }
 
-    /// 按词频带聚合已观测词的后验（band → 观测数 + 后验之和）。
-    public func masteryByBand() throws -> [BandStat] {
+    /// Descriptive evidence by distinct reference families (no population extrapolation).
+    public func masteryByBand(source: String? = WordFrequency.bundled?.sourceName) throws -> [BandStat] {
         try database.dbWriter.read { db in
             let rows = try Row.fetchAll(db, sql: """
-                SELECT f.band AS band,
-                       COUNT(b.entity_id) AS observed_count,
-                       COALESCE(SUM(b.belief), 0) AS sum_belief
-                FROM comp_lemma_frequency f
-                LEFT JOIN comp_mastery_belief b ON b.entity_id = f.entity_id
-                GROUP BY f.band
-                ORDER BY f.band ASC
+                SELECT entity_id, belief FROM comp_mastery_belief
                 """)
-            return rows.map { row in
-                BandStat(band: row["band"],
-                         observedCount: row["observed_count"],
-                         sumBelief: row["sum_belief"])
-            }
+            var beliefs: [EntityID: Double] = [:]
+            for row in rows { beliefs[row["entity_id"]] = row["belief"] }
+            return VocabularyProfileBuilder.bandStats(
+                beliefs: beliefs, frequencies: try allLemmaFrequencies(db), source: source)
         }
     }
 }

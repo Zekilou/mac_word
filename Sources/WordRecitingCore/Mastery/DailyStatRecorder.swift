@@ -61,6 +61,7 @@ public enum DailyStatRecorder {
         bandByLemma.reserveCapacity(frequencies.count)
         for (lemmaId, row) in frequencies { bandByLemma[lemmaId] = row.band }
         let bandFamilyCounts = WordFrequency.bundled?.bandFamilyCounts ?? [:]
+        let frequencySource = WordFrequency.bundled?.sourceName
 
         var belief: [EntityID: Double] = [:]
         var projections: [EntityID: BKTEvidenceProjection] = [:]
@@ -75,6 +76,7 @@ public enum DailyStatRecorder {
             if let open = currentDay, day != open {
                 byDay[open] = snapshot(day: open, belief: belief, bandByLemma: bandByLemma,
                                        bandFamilyCounts: bandFamilyCounts,
+                                       frequencies: frequencies, frequencySource: frequencySource,
                                        events: dayEvents, newWords: dayNewWords)
                 dayEvents = 0
                 dayNewWords = 0
@@ -96,6 +98,7 @@ public enum DailyStatRecorder {
         if let currentDay {
             byDay[currentDay] = snapshot(day: currentDay, belief: belief, bandByLemma: bandByLemma,
                                          bandFamilyCounts: bandFamilyCounts,
+                                         frequencies: frequencies, frequencySource: frequencySource,
                                          events: dayEvents, newWords: dayNewWords)
         }
 
@@ -144,18 +147,15 @@ public enum DailyStatRecorder {
     private static func snapshot(day: String, belief: [EntityID: Double],
                                  bandByLemma: [EntityID: Int],
                                  bandFamilyCounts: [Int: Int],
+                                 frequencies: [EntityID: GraphQueries.LemmaFrequencyRow],
+                                 frequencySource: String?,
                                  events: Int, newWords: Int) -> DailyStat {
         var known = 0
         var learning = 0
         var unknown = 0
         var knownByBand: [String: Int] = [:]
-        var observedByBand: [Int: (count: Int, sum: Double)] = [:]
         for (lemmaId, value) in belief {
             let band = bandByLemma[lemmaId] ?? 0
-            var entry = observedByBand[band] ?? (count: 0, sum: 0)
-            entry.count += 1
-            entry.sum += value
-            observedByBand[band] = entry
 
             if value >= knownThreshold {
                 known += 1
@@ -166,12 +166,11 @@ public enum DailyStatRecorder {
                 learning += 1
             }
         }
-        let bandStats = observedByBand.map {
-            BandStat(band: $0.key, observedCount: $0.value.count, sumBelief: $0.value.sum)
-        }
+        let bandStats = VocabularyProfileBuilder.bandStats(
+            beliefs: belief, frequencies: frequencies, source: frequencySource)
         let estimated = VocabularyProfileBuilder
             .build(bandStats: bandStats, bandFamilyCounts: bandFamilyCounts)
-            .estimatedKnownTotal
+            .observedSignalTotal
         return DailyStat(date: day, known: known, learning: learning, unknown: unknown,
                          events: events, newWords: newWords, reviews: 0, retention: nil,
                          knownByBand: knownByBand, estimatedFamilies: estimated)
