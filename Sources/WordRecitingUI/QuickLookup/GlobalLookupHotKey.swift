@@ -57,7 +57,7 @@ final class CarbonQuickLookupHotKey: QuickLookupHotKeyBinding {
     private var onFire: (@MainActor () -> Void)?
 
     // Fixed vendor signature excludes unrelated application hotkey events.
-    nonisolated private static let signature: OSType = 0x5749434C // WICL
+    nonisolated fileprivate static let signature: OSType = 0x5749434C // WICL
 
     func bind(_ shortcut: QuickLookupShortcut,
               onFire: @escaping @MainActor () -> Void) -> QuickLookupBindingResult {
@@ -81,7 +81,7 @@ final class CarbonQuickLookupHotKey: QuickLookupHotKeyBinding {
         if handler == nil {
             var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
                                      eventKind: UInt32(kEventHotKeyReleased))
-            let status = InstallEventHandler(GetApplicationEventTarget(), Self.dispatch,
+            let status = InstallEventHandler(GetApplicationEventTarget(), quickLookupDispatch,
                                              1, &spec,
                                              Unmanaged.passUnretained(self).toOpaque(),
                                              &handler)
@@ -116,25 +116,9 @@ final class CarbonQuickLookupHotKey: QuickLookupHotKeyBinding {
         return .applied
     }
 
-    nonisolated private static let dispatch: EventHandlerUPP = { _, event, userData in
-        guard let event, let userData else { return OSStatus(eventNotHandledErr) }
-        var keyID = EventHotKeyID()
-        let status = GetEventParameter(event,
-                                       EventParamName(kEventParamDirectObject),
-                                       EventParamType(typeEventHotKeyID),
-                                       nil, MemoryLayout<EventHotKeyID>.size, nil, &keyID)
-        guard status == noErr else { return status }
-        guard keyID.signature == CarbonQuickLookupHotKey.signature else {
-            return OSStatus(eventNotHandledErr)
-        }
-
-        let target = Unmanaged<CarbonQuickLookupHotKey>.fromOpaque(userData).takeUnretainedValue()
-        let identifier = keyID.id
-        Task { @MainActor [weak target] in
-            guard let target, target.activeID == identifier else { return }
-            target.onFire?()
-        }
-        return noErr
+    fileprivate func fire(identifier: UInt32) {
+        guard activeID == identifier else { return }
+        onFire?()
     }
 
     /// The application owns this service for its lifetime and explicitly stops it
@@ -148,4 +132,27 @@ final class CarbonQuickLookupHotKey: QuickLookupHotKeyBinding {
         activeShortcut = nil
         onFire = nil
     }
+}
+
+// The C function carries no actor isolation. Read only Carbon's scalar hotkey ID;
+// then hop to the main actor before touching the registration or any AppKit state.
+private func quickLookupDispatch(_ next: EventHandlerCallRef?, _ event: EventRef?,
+                                 _ userData: UnsafeMutableRawPointer?) -> OSStatus {
+    guard let event, let userData else { return OSStatus(eventNotHandledErr) }
+    var keyID = EventHotKeyID()
+    let status = GetEventParameter(event,
+                                   EventParamName(kEventParamDirectObject),
+                                   EventParamType(typeEventHotKeyID),
+                                   nil, MemoryLayout<EventHotKeyID>.size, nil, &keyID)
+    guard status == noErr else { return status }
+    guard keyID.signature == CarbonQuickLookupHotKey.signature else {
+        return OSStatus(eventNotHandledErr)
+    }
+
+    let target = Unmanaged<CarbonQuickLookupHotKey>.fromOpaque(userData).takeUnretainedValue()
+    let identifier = keyID.id
+    Task { @MainActor [weak target] in
+        target?.fire(identifier: identifier)
+    }
+    return noErr
 }
