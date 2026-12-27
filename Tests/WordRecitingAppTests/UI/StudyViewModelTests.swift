@@ -215,8 +215,13 @@ final class StudyViewModelTests: XCTestCase {
         vm.flip()
         vm.rate(.good)
 
+        XCTAssertTrue(vm.canUndoRating)
         vm.undoLastRating()
 
+        XCTAssertNil(try schedule("C1"))
+        XCTAssertEqual(vm.stats?.totalReviews, 0)
+        XCTAssertFalse(vm.ratedCardIds.contains("C1"))
+        XCTAssertFalse(vm.canUndoRating)
         XCTAssertEqual(vm.currentCard?.cardId, "C1")
         XCTAssertFalse(vm.isFront, "撤销后停在用户刚看的释义面")
         XCTAssertFalse(vm.hasRatedCurrent)
