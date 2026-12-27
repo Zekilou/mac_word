@@ -57,11 +57,11 @@ extension GenerateViewModel {
     /// 加载当前阅读文章的词列表（body/spans 变化时调用）。
     /// @ai: **必须在 View body 求值路径外/带守卫调用**——本方法会写 @Observable 属性并查 SQL，
     ///       body 重绘时若每次都执行会触发观察→重求值重入循环 + 每帧全表 SQL（卡死/彩虹圈根因）。
-    ///       守卫键 = isGenerating + body：流式（只分词不上色）与完成态（加载掌握度上色）的 body 即使
+    ///       守卫键 = 选择 UUID + isGenerating + body：流式（只分词不上色）与完成态（加载掌握度上色）的 body 即使
     ///       相同也必须区分——否则流式最后一个 token 的 body 把 loadedBodyKey 占住，生成完成后 guard
     ///       直接短路，掌握度永不加载 → 全词灰（2026-08-12 修复）。
     func ensureArticleWords(body: String, spans: [SpanInfo]) {
-        let key = (isGenerating ? "g:" : "i:") + body
+        let key = readingSelectionID.uuidString + (isGenerating ? ":g:" : ":i:") + body
         guard key != loadedBodyKey else { return }
         loadedBodyKey = key
         sessionWordStates.removeAll()
@@ -70,7 +70,9 @@ extension GenerateViewModel {
         loadWordMastery()
         prefetchLemmaIds()
         // 文章打开 → 登记显示上下文（流式期间不登记，避免每个 token 建一个 region）
-        RegionRecorder(world: world).ensure(currentArticleRegion)
+        if let id = readingArticleID {
+            RegionRecorder(world: world).ensure(.generate(articleId: id, title: nil))
+        }
     }
 
     /// 刷新全局掌握度与出现记录映射（与初始化段落同口径）。
@@ -106,14 +108,16 @@ extension GenerateViewModel {
     }
 
     /// 用户明确在释义弹窗选择认识/不认识：自报证据，不伪装成无提示回忆。
-    func recordArticleReadingMark(_ token: ArticleWordToken, body: String, known: Bool) throws {
-        guard !isGenerating,
-              (resultArticle?.body ?? selectedArticle?.body ?? body) == body else {
+    func recordArticleReadingMark(_ token: ArticleWordToken, body: String,
+                                  articleID: EntityID?, selectionID: UUID, known: Bool) throws {
+        guard !isGenerating, let articleID, articleID == readingArticleID,
+              selectionID == readingSelectionID,
+              (resultArticle?.body ?? selectedArticle?.body) == body else {
             throw CocoaError(.userCancelled)
         }
         try RegionRecorder(world: world).recordReadingMark(
             surface: token.surface, lemmaId: token.lemmaId, known: known,
-            region: RegionRef.generate(articleId: body, title: nil))
+            region: RegionRef.generate(articleId: articleID, title: nil))
         loadWordMastery()
         prefetchLemmaIds()
     }
@@ -180,11 +184,12 @@ extension GenerateViewModel {
         persistArticleWordState(token)
     }
 
-    /// 当前生成文章的显示上下文（region id 稳定可复用；剥离流式/完成态前缀）。
+    /// Persisted articles use their actual graph identity. Only the legacy
+    /// session-state API (not the reading popup) may have an unsaved context;
+    /// give that instance its own UUID rather than a shared "session" or body.
     private var currentArticleRegion: RegionRef {
-        var key = loadedBodyKey ?? "session"
-        if key.hasPrefix("g:") || key.hasPrefix("i:") { key.removeFirst(2) }
-        return RegionRef.generate(articleId: key, title: nil)
+        let id = readingArticleID ?? "reading-session-\(readingSelectionID.uuidString)"
+        return RegionRef.generate(articleId: id, title: nil)
     }
 
     /// 把会话状态落库为全局掌握度极值（source="reading"，不建卡）。

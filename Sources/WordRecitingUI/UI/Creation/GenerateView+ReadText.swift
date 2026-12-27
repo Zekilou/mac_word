@@ -43,17 +43,22 @@ extension GenerateView {
     /// 与 RSS 共用正文渲染、查词和显式标记动作。
     /// 保留原始空白、换行、标点、表面词形。流式输出只显示，不允许提前标记。
     func articleFlow(body: String, spans: [SpanInfo]) -> some View {
-        ContextReadingText(
+        let selectionID = vm.readingSelectionID
+        let articleID = vm.readingArticleID
+        return ContextReadingText(
             bodyText: body, spans: spans, world: vm.world,
             showStateColors: showStateColors && !vm.isGenerating,
-            interactive: !vm.isGenerating,
+            interactive: !vm.isGenerating && articleID != nil,
             wordState: { vm.readingState(for: $0) },
             onMark: { token, known in
-                try vm.recordArticleReadingMark(token, body: body, known: known)
+                try vm.recordArticleReadingMark(token, body: body, articleID: articleID,
+                                                selectionID: selectionID, known: known)
             })
             .padding(Space.m)
-            .task(id: vm.isGenerating ? "streaming" : "done:" + body) {
-                guard !vm.isGenerating else { return }
+            .id(selectionID)
+            .task(id: vm.isGenerating ? "streaming:\(selectionID)" : "done:\(selectionID):" + body) {
+                guard !vm.isGenerating, vm.readingSelectionID == selectionID,
+                      vm.readingArticleID == articleID else { return }
                 vm.ensureArticleWords(body: body, spans: spans)
             }
     }
