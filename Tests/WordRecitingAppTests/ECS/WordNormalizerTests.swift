@@ -105,6 +105,17 @@ final class WordNormalizerTests: XCTestCase {
         XCTAssertEqual(WordNormalizer.normalize("give in"), "give in")
     }
 
+    func testLiteralSurfaceDoesNotImplyLexicalEquivalence() {
+        XCTAssertEqual(WordNormalizer.surfaceKey(" Physics "), "physics")
+        XCTAssertNotEqual(WordNormalizer.surfaceKey("physics"), WordNormalizer.surfaceKey("physic"))
+        XCTAssertEqual(WordNormalizer.surfaceKey("making"), "making")
+        XCTAssertEqual(WordNormalizer.surfaceKey("quickly"), "quickly")
+        XCTAssertEqual(WordNormalizer.surfaceKey("TAKE   UP"), "take up")
+        XCTAssertEqual(WordNormalizer.surfaceKey("take a"), "take a")
+        XCTAssertEqual(WordNormalizer.surfaceKey("abandon (v.)"), "abandon")
+        XCTAssertEqual(WordNormalizer.surfaceKey("don’t"), "don’t")
+    }
+
     func testCaseInsensitiveNormalization() {
         XCTAssertEqual(WordNormalizer.normalize("Battles"), "battle")
         XCTAssertEqual(WordNormalizer.normalize("STUDIES"), "study")

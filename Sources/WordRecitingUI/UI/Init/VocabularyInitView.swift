@@ -167,7 +167,7 @@ struct VocabularyInitView: View {
                             ForEach(Self.tokens(of: vm.paragraph)) { tok in
                                 if tok.isWord,
                                    let word = vm.words.first(where: {
-                                       $0.lemma == WordNormalizer.normalize(tok.text.lowercased())
+                                       $0.lemma == WordNormalizer.surfaceKey(tok.text)
                                    }) {
                                     wordChip(word)
                                 } else {
