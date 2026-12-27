@@ -158,11 +158,17 @@ final class FixedCorpusBenchmarkTests: XCTestCase {
         let snapshot = telemetry.snapshot()
         let first = snapshot.firstVisibleNs.flatMap { $0 >= begin ? Double($0 - begin) / 1_000_000 : nil }
         let chars = Array(article?.body ?? "")
+        func wordCharacter(_ c: Character) -> Bool {
+            c.isLetter || c.isNumber || c == "_" || c == "-" || c == "'" || c == "’"
+        }
         let spans = (article?.spans ?? []).map { span -> BenchSpan in
             let valid = span.start >= 0 && span.end > span.start && span.end <= chars.count
+            let boundary = valid &&
+                (span.start == 0 || !wordCharacter(chars[span.start - 1])) &&
+                (span.end == chars.count || !wordCharacter(chars[span.end]))
             return BenchSpan(start: span.start, end: span.end, isTarget: span.isTarget,
                              targetID: span.lemmaId.flatMap { lemmaMap[$0] },
-                             declaredSurface: span.surfaceForm, rangeValid: valid,
+                             declaredSurface: span.surfaceForm, rangeValid: valid, boundaryValid: boundary,
                              actualSurface: valid ? String(chars[span.start..<span.end]) : nil)
         }
         var usage = rusage()
@@ -331,7 +337,7 @@ private struct BenchSpan: Encodable {
     let isTarget: Bool
     let targetID: String?
     let declaredSurface: String
-    let rangeValid: Bool
+    let rangeValid, boundaryValid: Bool
     let actualSurface: String?
 }
 private struct BenchSkip: Encodable { let word, reason: String }
