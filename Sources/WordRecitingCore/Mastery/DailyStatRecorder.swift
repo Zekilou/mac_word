@@ -51,7 +51,6 @@ public enum DailyStatRecorder {
                         calendar: Calendar = .current) throws -> [DailyStat] {
         let events = try world.graph.allWordEvents(db)
         let frequencies = try world.graph.allLemmaFrequencies(db)
-        let regionCounts = try world.graph.distinctRegionCounts(db)
         let ratings = try world.graph.allReviewRecords(db)
         let today = dayKey(now, calendar: calendar)
 
@@ -64,6 +63,7 @@ public enum DailyStatRecorder {
         let bandFamilyCounts = WordFrequency.bundled?.bandFamilyCounts ?? [:]
 
         var belief: [EntityID: Double] = [:]
+        var projections: [EntityID: BKTEvidenceProjection] = [:]
         var firstSeen = Set<EntityID>()
         var byDay: [String: DailyStat] = [:]
         var currentDay: String?
@@ -82,16 +82,14 @@ public enum DailyStatRecorder {
             currentDay = day
 
             let lemmaId = event.lemmaId
-            let base = belief[lemmaId]
-                ?? BKTModel.prior(band: bandByLemma[lemmaId], parameters: parameters)
             if firstSeen.insert(lemmaId).inserted { dayNewWords += 1 }
-            if let kind = WordEventKind(rawValue: event.kind) {
-                belief[lemmaId] = BKTModel.update(
-                    belief: base, kind: kind, trust: event.trust,
-                    distinctRegions: regionCounts[lemmaId] ?? 1,
-                    parameters: parameters)
-            } else {
-                belief[lemmaId] = base
+            var projection = projections[lemmaId] ?? BKTEvidenceProjection()
+            projection.observe(event, prior: BKTModel.prior(band: bandByLemma[lemmaId],
+                                                              parameters: parameters),
+                               parameters: parameters)
+            projections[lemmaId] = projection
+            if let posterior = projection.belief {
+                belief[lemmaId] = posterior
             }
             dayEvents += 1
         }
