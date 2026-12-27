@@ -165,4 +165,33 @@ final class QuickLookupTests: XCTestCase {
         XCTAssertNil(session.lookup("  \n"))
         XCTAssertNil(session.active)
     }
+
+    @MainActor
+    func testNoDefinitionCanExplicitlyPinCurrentQueryWithoutInventingMeaning() async throws {
+        let world = World(database: try AppDatabase.inMemory())
+        let session = QuickLookupSession(world: world) { word in
+            if word == "first" {
+                return DictionaryEntry(word: word, phonetic: nil, partOfSpeech: nil, definition: "previous meaning")
+            }
+            return nil
+        }
+        let first = try XCTUnwrap(session.lookup("first"))
+        await first.value
+        let missing = try XCTUnwrap(session.lookup("unfamiliar phrase"))
+        await missing.value
+        guard case .notFound(let query)? = session.active?.phase else {
+            return XCTFail("Expected current missing query")
+        }
+        XCTAssertEqual(query, "unfamiliar phrase")
+        XCTAssertEqual(session.isPinned, false)
+        session.togglePin()
+        XCTAssertTrue(try world.graph.isWordPinned("unfamiliar phrase"))
+        XCTAssertFalse(try world.graph.isWordPinned("first"))
+        let pinned = try XCTUnwrap(world.graph.pinnedWords().first)
+        XCTAssertNil(pinned.definition)
+        XCTAssertNil(try world.graph.findLemmaId(byTextA: "first"))
+        session.togglePin()
+        XCTAssertFalse(try world.graph.isWordPinned("unfamiliar phrase"))
+    }
+
 }
