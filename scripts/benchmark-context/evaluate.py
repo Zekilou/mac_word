@@ -132,8 +132,8 @@ def evaluate_case(row, group, mode, pipeline, frequencies=None):
             if marker in used:
                 continue
             used.add(marker)
-            if key not in targets or span.get("rangeValid") is not True or not isinstance(start, int) \
-                    or not isinstance(end, int) or not 0 <= start < end or not isinstance(actual, str) \
+            if key not in targets or span.get("rangeValid") is not True or span.get("boundaryValid") is not True \
+                    or not isinstance(start, int) or not isinstance(end, int) or not 0 <= start < end or not isinstance(actual, str) \
                     or canonical(actual) != canonical(span.get("declaredSurface", "")) \
                     or canonical(actual) not in {canonical(f) for f in targets[key]["forms"]} \
                     or not target_ranges(body, [actual]):
