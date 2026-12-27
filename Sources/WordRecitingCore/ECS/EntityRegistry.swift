@@ -33,6 +33,7 @@ public final class EntityRegistry: @unchecked Sendable {
         .wordEvent: "comp_word_event",
         .lemmaFrequency: "comp_lemma_frequency",
         .masteryBelief: "comp_mastery_belief",
+        .wordPin: "comp_word_pin",
     ]
 
     init(database: AppDatabase) {

@@ -72,6 +72,8 @@ public enum ComponentID: String, Sendable, Codable, CaseIterable {
     case lemmaFrequency = "lemma_frequency"
     /// BKT 后验掌握度概率（挂 Lemma）。
     case masteryBelief = "mastery_belief"
+    /// 主动收藏的词（学习意图，不代表掌握程度或复习结果）。
+    case wordPin = "word_pin"
 }
 
 // MARK: - Rating
