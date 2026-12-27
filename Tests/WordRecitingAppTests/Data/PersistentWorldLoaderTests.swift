@@ -20,6 +20,8 @@ final class PersistentWorldLoaderTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         do {
             let world = try PersistentWorldLoader.open(directory: directory)
+            XCTAssertEqual(world.database.fileURL?.path,
+                           directory.appendingPathComponent("db.sqlite").standardizedFileURL.path)
             try world.database.dbWriter.write { db in
                 try db.execute(sql: "INSERT INTO nodes (id, kind, created_at) VALUES ('persistent','lemma',?)",
                                arguments: [Date()])
