@@ -18,8 +18,8 @@ public final class QuickLookupController {
     private(set) var warningMessage: String?
     public var isListening: Bool { activeShortcut != nil }
 
-    @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let hotKey: any QuickLookupHotKeyBinding
+    private let defaults: UserDefaults
+    private let hotKey: any QuickLookupHotKeyBinding
     @ObservationIgnored private var world: World?
     @ObservationIgnored private var panel: LookupPanel?
     @ObservationIgnored private var panelDelegate: LookupPanelDelegate?
