@@ -36,8 +36,10 @@ final class QuickLookupSession {
             await vm.search(query)
             guard !Task.isCancelled, let self, self.active === vm else { return }
             // Pin state is read-only while searching. Only explicit togglePin writes.
-            if case .found(let entry) = vm.phase {
-                self.refreshPin(for: entry.word)
+            switch vm.phase {
+            case .found(let entry): self.refreshPin(for: entry.word)
+            case .notFound(let word): self.refreshPin(for: word)
+            case .idle, .looking: break
             }
         }
         pending = task
@@ -57,11 +59,24 @@ final class QuickLookupSession {
     /// Explicit interaction only. Reuses the shared Pin service; no implicit
     /// mastery mark, review event, or study-card creation is performed by lookup.
     func togglePin() {
-        guard let active, case .found(let entry) = active.phase,
-              let isPinned else { return }
+        guard let active, let isPinned else { return }
+        let word: String
+        let definition: String?
+        switch active.phase {
+        case .found(let entry):
+            word = entry.word
+            definition = entry.definition
+        case .notFound(let missing):
+            // A missing local definition is not evidence that the user's word is invalid.
+            // Preserve the explicitly submitted wording as a bare lemma, never fabricate meaning.
+            word = missing
+            definition = nil
+        case .idle, .looking:
+            return
+        }
         do {
-            try world.setWordPinned(entry.word, pinned: !isPinned, definition: entry.definition)
-            refreshPin(for: entry.word)
+            try world.setWordPinned(word, pinned: !isPinned, definition: definition)
+            refreshPin(for: word)
         } catch {
             pinError = "更新收藏失败：\(error.localizedDescription)"
         }
@@ -130,7 +145,17 @@ struct QuickLookupView: View {
                         .foregroundStyle(Ink.secondary)
                 }
             case .notFound(let word):
-                hint("未找到「\(word)」。请确认拼写或本机系统词典已启用。")
+                VStack(alignment: .leading, spacing: Space.m) {
+                    HStack {
+                        Text(word).font(Type.displaySmall).textSelection(.enabled)
+                        Spacer()
+                        pinButton
+                    }
+                    Text("本机词典未找到释义，仍可收藏这次明确输入的词。")
+                        .font(Type.caption).foregroundStyle(Ink.secondary)
+                    pinWarning
+                    Spacer()
+                }
             case .found(let entry):
                 VStack(alignment: .leading, spacing: Space.m) {
                     HStack(alignment: .top) {
@@ -144,17 +169,9 @@ struct QuickLookupView: View {
                             }
                         }
                         Spacer()
-                        DButton(session.isPinned == true ? "已收藏" : "收藏",
-                                rank: .secondary,
-                                icon: session.isPinned == true ? "pin.fill" : "pin",
-                                disabled: session.isPinned == nil) {
-                            session.togglePin()
-                        }
-                        .help("收藏独立于掌握度，不会自动创建背诵卡片。")
+                        pinButton
                     }
-                    if let error = session.pinError {
-                        Text(error).font(Type.caption).foregroundStyle(.orange)
-                    }
+                    pinWarning
                     ScrollView {
                         Text(entry.definition)
                             .font(Type.reading)
@@ -168,6 +185,23 @@ struct QuickLookupView: View {
             }
         } else {
             hint("输入或主动粘贴单词，使用本机词典查询。")
+        }
+    }
+
+    private var pinButton: some View {
+        DButton(session.isPinned == true ? "已收藏" : "收藏",
+                rank: .secondary,
+                icon: session.isPinned == true ? "pin.fill" : "pin",
+                disabled: session.isPinned == nil) {
+            session.togglePin()
+        }
+        .help("收藏独立于掌握度，不会自动创建背诵卡片。")
+    }
+
+    @ViewBuilder
+    private var pinWarning: some View {
+        if let error = session.pinError {
+            Text(error).font(Type.caption).foregroundStyle(.orange)
         }
     }
 
