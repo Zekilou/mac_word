@@ -28,9 +28,18 @@ def local_get(path):
         return json.load(response)
 
 
-def require_idle():
-    if local_get("/api/ps").get("models"):
-        raise RuntimeError("Ollama already has loaded models; refusing to compete with other work.")
+def require_idle(previous_model=None):
+    # Ollama keep_alive=0 unload is asynchronous. Wait at most 8s for the model
+    # from our immediately preceding case; never stop it or another task's model.
+    deadline = time.monotonic() + 8
+    while True:
+        models = local_get("/api/ps").get("models", [])
+        if not models:
+            return
+        names = [m.get("name", m.get("model")) for m in models]
+        if previous_model is None or any(n != previous_model for n in names) or time.monotonic() >= deadline:
+            raise RuntimeError("Ollama already has loaded models; refusing to compete with other work.")
+        time.sleep(0.25)
 
 
 def request_prompt(group, mode):
@@ -136,10 +145,10 @@ def main():
     with a.output.open("x", encoding="utf-8") as out:
         out.write(json.dumps(header, ensure_ascii=False) + "\n")
         out.flush()
-        for case_id in ids:
+        for index, case_id in enumerate(ids):
             # keep_alive=0 releases only our own request after completion; if another
             # process has loaded a model, don't try to clear or stop it.
-            require_idle()
+            require_idle(a.model if index else None)
             group, mode = cases[case_id]
             result = one_case(group, mode, a.model, a.context, a.output_tokens, a.temperature, a.thinking)
             result.update(type="case", runID=run_id, caseID=case_id, repeatIndex=0)
