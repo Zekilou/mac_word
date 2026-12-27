@@ -100,4 +100,82 @@ final class DataExporterTests: XCTestCase {
         XCTAssertTrue(name.hasPrefix("wordincontxt-backup-"))
         XCTAssertTrue(name.hasSuffix(".sqlite"))
     }
+
+    func testFailedSnapshotDoesNotDestroyExistingBackup() throws {
+        enum SyntheticFailure: Error { case writeFailed }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let destination = directory.appendingPathComponent("last-good.sqlite")
+        let oldBytes = Data("last known good".utf8)
+        try oldBytes.write(to: destination)
+        XCTAssertThrowsError(try DataExporter.publishSnapshot(to: destination) { staging in
+            try Data("partial snapshot".utf8).write(to: staging)
+            throw SyntheticFailure.writeFailed
+        })
+        XCTAssertEqual(try Data(contentsOf: destination), oldBytes)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path),
+                       ["last-good.sqlite"])
+    }
+
+    func testCannotOverwriteActiveDatabaseOrAliases() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("db.sqlite")
+        let persistent = try AppDatabase.file(source.path)
+        let persistentWorld = World(database: persistent)
+        try persistent.dbWriter.write { db in
+            try db.execute(sql: "INSERT INTO nodes (id, kind, created_at) VALUES ('protected','lemma',?)",
+                           arguments: [now])
+        }
+        let symlink = directory.appendingPathComponent("symlink.sqlite")
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: source)
+        let hardlink = directory.appendingPathComponent("hardlink.sqlite")
+        try FileManager.default.linkItem(at: source, to: hardlink)
+        for destination in [source, symlink, hardlink,
+                            URL(fileURLWithPath: source.path + "-wal"),
+                            URL(fileURLWithPath: source.path + "-shm")] {
+            XCTAssertThrowsError(try DataExporter.backupDatabase(world: persistentWorld, to: destination)) {
+                guard let exportError = $0 as? DataExportError,
+                      case .protectedDatabasePath = exportError else {
+                    return XCTFail("Expected protected path, got \($0)")
+                }
+            }
+            XCTAssertThrowsError(try DataExporter.validateDestination(world: persistentWorld, to: destination))
+        }
+        XCTAssertEqual(try persistent.dbWriter.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM nodes WHERE id = 'protected'")
+        }, 1)
+    }
+
+    func testCSVExportActuallyImportsWordAndMultilineDefinition() async throws {
+        let definition = "meaning, with \"quote\"\nnext line"
+        try appDB.dbWriter.write { db in
+            try db.execute(sql: "INSERT INTO nodes (id, kind, created_at) VALUES ('lemma:x','lemma',?)",
+                           arguments: [now])
+            try db.execute(sql: "INSERT INTO comp_text (entity_id, text_a, text_b) VALUES ('lemma:x','word',?)",
+                           arguments: [definition])
+        }
+        try world.run(UserKnownSystem(), context: .markKnown(lemmaId: "lemma:x", source: "manual"))
+        let csv = try DataExporter.exportVocabularyCSV(world: world)
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).csv")
+        defer { try? FileManager.default.removeItem(at: destination) }
+        try csv.write(to: destination, atomically: true, encoding: .utf8)
+
+        let batch = try await CSVImporter().readNodes(from: destination) { _ in }
+        let imported = try XCTUnwrap(batch.textComponents.first)
+        XCTAssertEqual(imported.textA, "word")
+        XCTAssertEqual(imported.textB, definition)
+        XCTAssertEqual(batch.textComponents.count, 1)
+        XCTAssertTrue(batch.failures.isEmpty)
+        // CSV is learning-goal exchange. Summary mastery must not become fabricated evidence.
+        XCTAssertEqual(batch.scheduleStates.first?.reps, 0)
+        let fresh = try AppDatabase.inMemory()
+        try World(database: fresh).run(ImportSystem(), context: batch)
+        XCTAssertEqual(try fresh.dbWriter.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM comp_user_known")
+        }, 0)
+    }
+
 }
