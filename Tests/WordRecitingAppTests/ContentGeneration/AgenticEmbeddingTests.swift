@@ -61,10 +61,11 @@ final class AgenticEmbeddingTests: XCTestCase {
             word: "battle", anchorIndex: 0, associations: "fight",
             sentences: ["We must keep going."], usedIndexes: [],
             config: .init())
-        guard case .success(let sentence) = result else {
+        guard case .success(let sentence, let acceptedAnchor) = result else {
             return XCTFail("应成功嵌入，实际 \(result)")
         }
         XCTAssertTrue(sentence.contains("battle"))
+        XCTAssertEqual(acceptedAnchor, 0)
         XCTAssertEqual(box.values.count, 2, "改写 + 语义验证各一次")
     }
 
@@ -116,10 +117,11 @@ final class AgenticEmbeddingTests: XCTestCase {
             sentences: ["First sentence.", "Second sentence."],
             usedIndexes: [],
             config: .init(maxAttempts: 3, maxAnchorSwitches: 1))
-        guard case .success(let sentence) = result else {
+        guard case .success(let sentence, let acceptedAnchor) = result else {
             return XCTFail("换锚点后应成功")
         }
         XCTAssertTrue(sentence.contains("battle"))
+        XCTAssertEqual(acceptedAnchor, 1)
         XCTAssertEqual(box.values.count, 5)
     }
 
@@ -128,8 +130,9 @@ final class AgenticEmbeddingTests: XCTestCase {
         let client = SeqClient(responses: [
             "The battle rages on.",        // 尝试1：含词，语义验证判"否"→ 失败
             "No, the meaning changed.",
-            "The battle rages on.",        // 尝试2：与尝试1文本相同 → 重复拦截（标准档已验证过，不再调验证）
-            "The battle rages on every day now.",  // 尝试3：不同且含词 → 直接通过
+            "The battle rages on.",        // 尝试2：相同文本 → 重复拦截，不发送验证
+            "The battle rages on every day now.",  // 尝试3：不同且含词 → 仍需语义验证
+            "Yes.",
         ], onPrompt: { box.values.append($0) })
         let gen = LocalLLMGenerator(client: client)
         let result = try await gen.embedWord(
@@ -139,7 +142,8 @@ final class AgenticEmbeddingTests: XCTestCase {
         guard case .success = result else {
             return XCTFail("去重后第三次应成功")
         }
-        XCTAssertEqual(box.values.count, 4)
+        XCTAssertEqual(box.values.count, 5)
+        XCTAssertTrue(box.values[4].contains("Do these two sentences mean the same thing"))
         XCTAssertTrue(box.values[2].contains("意思改变"), "尝试2 应带语义反馈")
         XCTAssertTrue(box.values[3].contains("重复输出"), "尝试3 应带重复反馈")
     }
@@ -164,12 +168,13 @@ final class AgenticEmbeddingTests: XCTestCase {
     }
 
     func testSemanticRejectionTriggersRetry() async throws {
+        let box = PromptListBox()
         let client = SeqClient(responses: [
             "The battle is everywhere now.",
             "No, the meaning changed.",
             "The battle remains our main effort.",
             "Yes, they mean the same.",
-        ])
+        ], onPrompt: { box.values.append($0) })
         let gen = LocalLLMGenerator(client: client)
         let result = try await gen.embedWord(
             word: "battle", anchorIndex: 0, associations: "",
@@ -178,6 +183,27 @@ final class AgenticEmbeddingTests: XCTestCase {
         guard case .success = result else {
             return XCTFail("语义否决后重试应成功")
         }
+        XCTAssertEqual(box.values.count, 4, "第二个候选的 Yes 必须被消费")
+    }
+
+    func testStandardNeverAcceptsRejectedOrAmbiguousCandidate() async throws {
+        let box = PromptListBox()
+        let client = SeqClient(responses: [
+            "The battle starts across the ocean.", "No.",
+            "A distant battle ends suddenly.", "Not sure.",
+            "They battle beside the old castle.", "No."
+        ], onPrompt: { box.values.append($0) })
+        let gen = LocalLLMGenerator(client: client)
+        let result = try await gen.embedWord(
+            word: "battle", anchorIndex: 0, associations: "",
+            sentences: ["The small shop is open."], usedIndexes: [],
+            config: .init(verification: .standard, maxAttempts: 3, maxAnchorSwitches: 0))
+        guard case .skipped(let skipped) = result else {
+            return XCTFail("未获任何明确肯定不能通过：\(result)")
+        }
+        XCTAssertEqual(skipped.word, "battle")
+        XCTAssertEqual(box.values.count, 6)
+        XCTAssertTrue(box.values[4].contains("语义验证未获得明确结果"))
     }
 
     func testLightVerificationSkipsSemanticCall() async throws {
@@ -197,6 +223,34 @@ final class AgenticEmbeddingTests: XCTestCase {
     }
 
     // MARK: - 管线（generateViaRewrite）
+
+    /// 第一个锚点无法容纳目标词；第二句通过语义检查，不能覆盖第一句。
+    func testSwitchedAnchorIsWrittenBackToVerifiedSentence() async throws {
+        let world = World(database: try AppDatabase.inMemory())
+        let ids = try ManualTargetResolver.resolve(["stable"], in: world)
+        let surfaces = try world.graph.lemmaSurfaces(for: ids)
+        let box = PromptListBox()
+        let client = SeqClient(responses: [
+            "The observatory opens at dusk. The water level is steady. A train stops nearby.",
+            "{\"stable\": {\"index\": 0, \"associations\": \"steady\"}}",
+            "The observatory opens at dusk.", "Visitors arrive after dusk.", "The telescope points north.",
+            "The water level remains stable.", "Yes.",
+            "Unavailable", "" // malformed coherence / empty polish retain the actual draft
+        ], onPrompt: { box.values.append($0) })
+        let gen = LocalLLMGenerator(client: client)
+        let article = try await gen.generateViaRewrite(
+            theme: "Science", words: ["stable"], maxWords: 300,
+            strategy: GenStrategy(mode: .generateRewrite, window: .sentence, fallback: .skip),
+            surfaces: surfaces, targetLemmas: ids,
+            constraints: GenerationConstraints(), graph: world.graph)
+        XCTAssertTrue(article.body.contains("The observatory opens at dusk."))
+        XCTAssertTrue(article.body.contains("The water level remains stable."))
+        XCTAssertFalse(article.body.contains("The water level is steady."))
+        let verified = box.values.first { $0.contains("Do these two sentences mean the same thing") }
+        XCTAssertTrue(verified?.contains("Original sentence: The water level is steady.") == true)
+        let smoothed = box.values.first { $0.contains("consecutive sentences") }
+        XCTAssertTrue(smoothed?.contains("Previous: The observatory opens at dusk.") == true)
+    }
 
     /// 完整管线：策略 → 纯净草稿 → 锚点 → 逐词嵌入 → 回填润色 → span。
     func testGenerateViaRewritePipelineEndToEnd() async throws {
